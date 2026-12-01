@@ -587,10 +587,9 @@ addEventListener('keydown', e => {
   const k = KEYMAP[e.code];
   if (k) { keys[k] = true; e.preventDefault(); sfx.unlock(); }
   if (e.code === 'Enter' || e.code === 'NumpadEnter') { sfx.unlock(); startRun(); }
-  if (e.code === 'KeyP' && game.state === 'PLAY') { game.state = 'PAUSE'; showBanner('PAUSED'); }
-  else if (e.code === 'KeyP' && game.state === 'PAUSE') { game.state = 'PLAY'; game.banner = 0; }
-  if (e.code === 'KeyR') { sfx.unlock(); startRun(true); game.field = 1; game.score = 0; game.kills = 0; game.t = 0; game.topSpeed = 0; resetWorld(); game.state = 'READY'; game.ready = 2.4; showBanner('IGNITION'); panels.stats.classList.add('hidden'); panels.title.classList.add('hidden'); }
-  if (e.code === 'KeyM') { game.muted = !game.muted; sfx.master && (sfx.master.gain.value = game.muted ? 0 : 0.85); }
+  if (e.code === 'KeyP') pauseToggle();
+  if (e.code === 'KeyR') restartRun();
+  if (e.code === 'KeyM') toggleMute();
   if (e.code === 'KeyT') game.telemetry = !game.telemetry;
   if (e.code === 'KeyB') {
     game.sandbox = !game.sandbox;
@@ -600,7 +599,12 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'Escape') toTitle();
 }, { passive: false });
-addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
+addEventListener('keyup', e => {
+  const k = KEYMAP[e.code];
+  /* A physical release is authoritative: it also clears any thumb still
+     holding that same key, so the two input paths can never deadlock a key. */
+  if (k) { TOUCH.held[k] = 0; keys[k] = false; paintPads(); }
+});
 
 /* --------------------------------------------------------------- panels (DOM) */
 const panels = { title: document.getElementById('title'), stats: document.getElementById('stats') };
@@ -609,6 +613,204 @@ function showPanel(name) {
   panels.stats.classList.toggle('hidden', name !== 'stats');
 }
 function showBanner(text) { game.bannerText = text; game.banner = 2.2; }
+
+/* Pausing, restarting and muting are reachable from the keyboard AND from the
+   touch overlay, so each one is a named function both paths can call.       */
+function pauseToggle() {
+  if (game.state === 'PLAY') { game.state = 'PAUSE'; showBanner('PAUSED'); }
+  else if (game.state === 'PAUSE') { game.state = 'PLAY'; game.banner = 0; }
+}
+function restartRun() {
+  sfx.unlock(); startRun(true);
+  game.field = 1; game.score = 0; game.kills = 0; game.t = 0; game.topSpeed = 0;
+  game.lastDv = 0; game.lastHits = 0;
+  resetWorld();
+  game.state = 'READY'; game.ready = 2.4; showBanner('IGNITION');
+  panels.stats.classList.add('hidden'); panels.title.classList.add('hidden');
+}
+function toggleMute() {
+  game.muted = !game.muted;
+  sfx.master && (sfx.master.gain.value = game.muted ? 0 : 0.85);
+}
+
+/* ==========================================================================
+   TOUCH — a thumb overlay for phones.
+
+   The design rule: touch is not a second control system. Every pad writes to
+   the very same `keys` object keydown/keyup write to, so not one line of the
+   physics knows the difference — and every assertion in the physics suite
+   about `up`/`left`/`fire` applies verbatim to a thumb. Nothing is remapped,
+   nothing is simulated on top.
+
+   Two surfaces:
+     · Pads  — DOM buttons in #pads, one per key, multi-touch, pointer-captured
+               so a thumb that slides off the pad still releases cleanly.
+     · Drag  — anywhere on the canvas during a run: slide your thumb left or
+               right of where you landed to apply that attitude thruster. Same
+               bang-bang jets as the pads, just a more instinctive place to
+               reach for it.
+
+   `held` refcounts each key by pointer, because two fingers can land on the
+   same pad and lifting one should not cut the other off.
+   ========================================================================== */
+const TOUCH = {
+  on: false,           // overlay mounted (coarse pointer, or forced with #touch)
+  padsShown: null,     // last state we pushed to #pads, so we only touch the DOM on change
+  held: Object.create(null),
+  pointers: new Map(), // pointerId -> pad element
+  drag: { id: -1, x0: 0, key: null },
+};
+
+/* Refcounted key press. `true` presses, `false` releases; the key stays down
+   for as long as at least one pointer is holding it.                        */
+function pressKey(k, on) {
+  if (on) TOUCH.held[k] = (TOUCH.held[k] || 0) + 1;
+  else TOUCH.held[k] = Math.max(0, (TOUCH.held[k] || 0) - 1);
+  keys[k] = TOUCH.held[k] > 0;
+}
+function releaseAllKeys() {
+  for (const k in TOUCH.held) TOUCH.held[k] = 0;
+  TOUCH.pointers.clear();
+  TOUCH.drag.id = -1; TOUCH.drag.key = null;
+  for (const k in keys) keys[k] = false;
+  paintPads();
+}
+
+const touchLayer = document.getElementById('touch');
+const padBox = document.getElementById('pads');
+const padEls = [];
+
+function paintPads() {
+  for (const el of padEls) el.classList.toggle('on', !!keys[el.dataset.key]);
+}
+
+function initTouch() {
+  if (!touchLayer) return;                                  // headless stub DOM
+
+  /* --- pads ------------------------------------------------------------- */
+  const padNodes = touchLayer.querySelectorAll ? touchLayer.querySelectorAll('[data-key]') : [];
+  for (const el of padNodes) {
+    const key = el.dataset.key;
+    padEls.push(el);
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { el.setPointerCapture && el.setPointerCapture(e.pointerId); } catch (err) { /* older engines */ }
+      TOUCH.pointers.set(e.pointerId, el);
+      /* Pads are hidden outside a run, but the overlay is synced per frame —
+         ignore a stray press rather than let it leak into the next run.   */
+      if (game.state === 'PLAY' || game.state === 'READY') pressKey(key, true);
+      paintPads();
+      sfx.unlock();                                         // a thumb is a user gesture
+    });
+  }
+
+  /* Releases are handled once, at window level, and routed by pointerId.
+     Doing it per-pad looks tidy but breaks the moment a pad is hidden while
+     still held — the run ends under a thumb, #pads goes display:none, the
+     finger-up event never reaches the pad, and the throttle sticks open for
+     the next run. Captured events bubble to window either way, so this sees
+     every release no matter what the overlay is doing.                     */
+  const lift = e => {
+    const padEl = TOUCH.pointers.get(e.pointerId);
+    if (padEl) {
+      TOUCH.pointers.delete(e.pointerId);
+      pressKey(padEl.dataset.key, false);
+    }
+    if (TOUCH.drag.id === e.pointerId) {
+      if (TOUCH.drag.key) pressKey(TOUCH.drag.key, false);
+      TOUCH.drag.id = -1; TOUCH.drag.key = null;
+    }
+    paintPads();
+  };
+  addEventListener('pointerup', lift);
+  addEventListener('pointercancel', lift);
+
+  /* iOS Safari will otherwise double-tap-zoom and add a click delay; the pads
+     already own the gesture, so swallow the compatibility touch events.    */
+  touchLayer.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+
+  /* --- canvas drag-to-steer --------------------------------------------- */
+  const DEAD = 14;                                          // px before a drag counts
+  canvas.addEventListener('pointerdown', e => {
+    if (!TOUCH.on || e.pointerType === 'mouse') return;
+    if (game.state !== 'PLAY' && game.state !== 'READY') return;
+    TOUCH.drag.id = e.pointerId; TOUCH.drag.x0 = e.clientX; TOUCH.drag.key = null;
+    sfx.unlock();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (TOUCH.drag.id !== e.pointerId) return;
+    const dx = e.clientX - TOUCH.drag.x0;
+    const want = Math.abs(dx) < DEAD ? null : (dx > 0 ? 'right' : 'left');
+    if (want === TOUCH.drag.key) return;
+    if (TOUCH.drag.key) pressKey(TOUCH.drag.key, false);
+    TOUCH.drag.key = want;
+    if (want) pressKey(want, true);
+    paintPads();
+  });
+  /* A finger that leaves the page (app switch, notification) never sends
+     pointerup, and without this the throttle sticks open forever.          */
+  addEventListener('blur', releaseAllKeys);
+  addEventListener('visibilitychange', () => { if (document.hidden) releaseAllKeys(); });
+
+  /* --- panels: a tap launches, for thumbs and for mice ------------------ */
+  const tap = e => { e.preventDefault(); sfx.unlock(); startRun(); };
+  panels.title.addEventListener('pointerdown', tap);
+  panels.stats.addEventListener('pointerdown', tap);
+
+  /* --- buttons ---------------------------------------------------------- */
+  const bPause = document.getElementById('btnPause');
+  const bMute = document.getElementById('btnMute');
+  if (bPause) bPause.addEventListener('pointerdown', e => { e.preventDefault(); sfx.unlock(); pauseToggle(); });
+  if (bMute) bMute.addEventListener('pointerdown', e => { e.preventDefault(); sfx.unlock(); toggleMute(); });
+
+  /* --- should the overlay be up at all? --------------------------------- */
+  /* Coarse pointer is the honest signal; maxTouchPoints catches engines that
+     report it differently; #touch forces it on so the browser test can drive
+     the phone layout on a desktop viewport.                                */
+  const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
+    || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+  const forced = (location.hash || '').replace(/^#/, '').split(',').includes('touch')
+    || (location.search || '').includes('touch');
+  if (coarse || forced) mountTouch();
+}
+
+function mountTouch() {
+  TOUCH.on = true;
+  document.documentElement.classList.add('touch');
+  touchLayer.classList.remove('hidden');
+  /* There is no ENTER key on a phone, so the panels have to ask for a tap. */
+  const tp = document.getElementById('titlePrompt');
+  const op = document.getElementById('overPrompt');
+  if (tp) tp.textContent = 'TAP TO LAUNCH';
+  if (op) op.textContent = 'TAP TO RELAUNCH';
+  const m = document.getElementById('btnMute');
+  if (m) m.classList.remove('hidden');
+  syncTouchUI();
+}
+
+/* Called once per frame. Cheap: the DOM only gets touched when the answer
+   actually changes, and on a desktop (overlay never mounted) it returns
+   immediately.                                                             */
+function syncTouchUI() {
+  if (!TOUCH.on) return;
+  /* Pads are up while you can fly. Paused, they retract so the frozen field
+     and the banner are readable — and a thumb still resting where the thrust
+     pad was cannot leak into the run, because releases are routed by
+     pointerId at window level rather than through the pad that hid.       */
+  const want = game.state === 'PLAY' || game.state === 'READY';
+  if (want !== TOUCH.padsShown) {
+    TOUCH.padsShown = want;
+    padBox && padBox.classList.toggle('hidden', !want);
+  }
+  const b = document.getElementById('btnPause');
+  if (b) {
+    const label = game.state === 'PAUSE' ? 'RESUME' : 'PAUSE';
+    if (b.textContent !== label) b.textContent = label;
+    b.classList.toggle('hidden', game.state === 'TITLE' || game.state === 'OVER');
+  }
+}
+
+initTouch();
 
 /* ==========================================================================
    RUN LIFECYCLE
@@ -1135,6 +1337,10 @@ function text(str, x, y, color, size, weight, align, letter, glow) {
 function drawHUD(now) {
   const s = world.ship;
   const pad = 22;
+  /* The pads own the bottom of the screen on a phone, so the readouts that
+     live down there lift clear of the thumb zone.                          */
+  const bot = TOUCH.on ? 112 : 0;
+  const narrow = TOUCH.on || W.w < 760;
 
   // score
   text(String(game.score).padStart(6, '0'), pad, 44, '#eafcff', 30, 700, 'left', 3, 12);
@@ -1150,7 +1356,7 @@ function drawHUD(now) {
 
   if (s) {
     // hull bar
-    const bw = 210, bh = 9, bx = pad, by = innerHeight - 40;
+    const bw = Math.min(narrow ? 150 : 210, W.w - pad * 2), bh = 9, bx = pad, by = innerHeight - 40 - bot;
     ctx.fillStyle = 'rgba(95,242,255,0.12)';
     ctx.fillRect(bx, by, bw, bh);
     const hp = s.hull / CFG.SHIP_HULL;
@@ -1163,7 +1369,7 @@ function drawHUD(now) {
     text((hp * 100).toFixed(0) + '%', bx + bw + 10, by + 9, col, 12, 700, 'left', 1);
 
     // telemetry readout, centred at the bottom
-    const cx = W.w / 2, cy = innerHeight - 26;
+    const cx = W.w / 2, cy = innerHeight - (narrow ? 30 : 26) - bot;
     const sp = s.speed();
     const heading = wrapPI(s.a) * 180 / Math.PI;
     const velAng = wrapPI(Math.atan2(s.vy, s.vx)) * 180 / Math.PI;
@@ -1177,10 +1383,20 @@ function drawHUD(now) {
       '\u0394v ' + s.dv.toFixed(0).padStart(5) + ' m/s',
       'KE ' + fmt(s.ke()) + ' J',
     ];
-    let str = lines.join('   ');
-    text(str, cx, cy, 'rgba(157,216,230,0.75)', 11, 600, 'center', 1);
-    if (s.retro) text('RETRO BURN', cx, cy - 18, PAL.gr, 12, 700, 'center', 4, 10);
-    else if (sep > 90 && sp > 60) text('COASTING \u2014 BURN RETRO (S) TO STOP', cx, cy - 18, 'rgba(255,95,162,0.8)', 11, 600, 'center', 3);
+    /* Narrow screen: the full readout is a line too wide for the space either
+       side of the hull bar, so it wraps into two rows instead of colliding. */
+    if (narrow) {
+      text(lines.slice(0, 4).join('  '), cx, cy, 'rgba(157,216,230,0.75)', 10.5, 600, 'center', 0.5);
+      text(lines.slice(4).join('  '), cx, cy - 15, 'rgba(157,216,230,0.55)', 10.5, 600, 'center', 0.5);
+      const warn = cy - 34;
+      if (s.retro) text('RETRO BURN', cx, warn, PAL.gr, 11, 700, 'center', 4, 10);
+      else if (sep > 90 && sp > 60) text('COASTING \u2014 HOLD RETRO TO STOP', cx, warn, 'rgba(255,95,162,0.8)', 10, 600, 'center', 2);
+    } else {
+      let str = lines.join('   ');
+      text(str, cx, cy, 'rgba(157,216,230,0.75)', 11, 600, 'center', 1);
+      if (s.retro) text('RETRO BURN', cx, cy - 18, PAL.gr, 12, 700, 'center', 4, 10);
+      else if (sep > 90 && sp > 60) text('COASTING \u2014 BURN RETRO (S) TO STOP', cx, cy - 18, 'rgba(255,95,162,0.8)', 11, 600, 'center', 3);
+    }
 
     // hull damage vignette
     if (hp < 0.35) {
@@ -1342,6 +1558,7 @@ function frame(now) {
   }
   if (game.state === 'PAUSE') { shake *= Math.exp(-6 * dt); flash = Math.max(0, flash - dt * 2); }
 
+  syncTouchUI();
   render(now);
   requestAnimationFrame(frame);
 }
@@ -1366,7 +1583,15 @@ window.__drift = {
      a no-op, so a section that held FIRE leaked that held key into every later
      section — the ship kept shooting during a momentum assertion, and the
      escaping bullets (not the solver) were what broke it.                    */
-  setKeys(k) { for (const key in keys) delete keys[key]; for (const key in k) keys[key] = !!k[key]; },
+  setKeys(k) {
+    for (const key in keys) delete keys[key];
+    for (const key in k) keys[key] = !!k[key];
+    /* The test harness owns `keys` directly, so refcounts would go stale.
+       Clearing them keeps a harness-driven release honest.                */
+    for (const key in TOUCH.held) TOUCH.held[key] = 0;
+    paintPads();
+  },
+  touch: TOUCH, keys, pressKey, pauseToggle, restartRun, toggleMute, mountTouch,
   get contactCount() { return contactN; },
 };
 

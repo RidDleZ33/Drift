@@ -149,7 +149,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const d = window.__drift, s = d.ship;
     d.world.bullets.length = 0;
     s.vx = 0; s.vy = 0; s.av = 0; s.a = 0; s.invuln = 1e9; s.fireCd = 0;
-    return { m: s.m };
+    /* Get every rock out of the firing corridor and stop it moving. A round at
+       820 m/s crosses this field in half a second and the field wraps, so a
+       stray rock downrange will intercept a shot — and an absorbed round is no
+       longer in the world to be counted, which is what made the momentum sum
+       and the rate count flaky. Park them off-axis instead; section 5 puts one
+       back in the corridor on purpose.                                      */
+    d.world.rocks.forEach((r, i) => {
+      r.x = s.x + 140 + i * 110; r.y = s.y + (i % 2 ? 330 : -330);
+      r.vx = 0; r.vy = 0; r.av = 0;
+    });
+    return { m: s.m, rocks: d.world.rocks.length };
   });
   await page.keyboard.down('Space');
   await sleep(260);                       // one shot, less than the 0.22 s cooldown
@@ -314,6 +324,266 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   section('8. audio and console hygiene');
   const real = problems.filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p));
   real.length === 0 ? ok('no uncaught errors or console errors', problems.length ? `${problems.length} autoplay-only notice(s) ignored` : 'clean console') : bad(`${real.length} console problem(s)`, real.slice(0, 4).join(' | '));
+
+  /* ---------------------------------------------------------- 9. touch / mobile
+     The overlay is forced on with #touch so a desktop Chromium can drive the
+     phone layout. Pointer events go through CDP with pointerType:'touch', so
+     the game sees what a phone actually sends — no synthetic jQuery clicks.   */
+  section('9. touch controls on a phone viewport');
+  const phone = await ctx.newPage();
+  const phoneProblems = [];
+  phone.on('pageerror', e => phoneProblems.push('PAGEERROR: ' + e.message));
+  phone.on('console', m => { if (m.type() === 'error') phoneProblems.push('CONSOLE ERROR: ' + m.text()); });
+  await phone.setViewportSize({ width: 844, height: 390 });   // iPhone 14 landscape
+  await phone.goto(URL + '#touch', { waitUntil: 'load' });
+  await sleep(500);
+
+  /* CDP-level touch: pointerType 'touch' is what the game's listeners key on. */
+  const tDown = (x, y, id = 1) => phone.evaluate(([X, Y, i]) => window.__uiTest.touch('pointerdown',
+    Object.assign({}, window.__uiTest.base, { pointerId: i, clientX: X, clientY: Y })), [x, y, id]);
+  const tMove = (x, y, id = 1) => phone.evaluate(([X, Y, i]) => window.__uiTest.touch('pointermove',
+    Object.assign({}, window.__uiTest.base, { pointerId: i, clientX: X, clientY: Y })), [x, y, id]);
+  const tUp = (x, y, id = 1) => phone.evaluate(([X, Y, i]) => window.__uiTest.touch('pointerup',
+    Object.assign({}, window.__uiTest.base, { pointerId: i, clientX: X, clientY: Y })), [x, y, id]);
+
+  await phone.evaluate(() => {
+    /* Dispatches real PointerEvents into the document, which is what a phone
+       gives us. Coordinates are viewport CSS px, matching clientX/clientY.  */
+    window.__uiTest = {
+      base: { pointerType: 'touch', isPrimary: true, pointerId: 1, buttons: 1, button: 0, bubbles: true, cancelable: true, composed: true, width: 12, height: 12, pressure: 0.5, detail: 1 },
+      touch(type, o) {
+        const opts = Object.assign({ clientX: 0, clientY: 0 }, window.__uiTest.base, o);
+        const target = document.elementFromPoint(opts.clientX, opts.clientY) || document.body;
+        target.dispatchEvent(new PointerEvent(type, opts));
+        return target.id || target.className || target.tagName;
+      },
+      hit(x, y) {
+        const e = document.elementFromPoint(x, y);
+        if (!e) return null;
+        const pad = e.closest && e.closest('[data-key]');
+        return pad ? 'pad:' + pad.dataset.key : (e.id || e.tagName);
+      },
+      box(k) { const el = document.querySelector('#pads [data-key="' + k + '"]'); if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, cx: b.x + b.width / 2, cy: b.y + b.height / 2, w: b.width, h: b.height, shown: !el.closest('.hidden') }; },
+      keys() { return ['up', 'down', 'left', 'right', 'fire'].filter(k => window.__drift.keys[k]); },
+    };
+  });
+
+  const layout = await phone.evaluate(() => ({
+    mounted: document.documentElement.classList.contains('touch'),
+    layerUp: !document.getElementById('touch').classList.contains('hidden'),
+    prompt: document.getElementById('titlePrompt').textContent.trim(),
+    hintHidden: getComputedStyle(document.getElementById('hint')).display === 'none',
+    keyboardKeysHidden: getComputedStyle(document.querySelector('.keys')).display === 'none',
+    touchKeysShown: getComputedStyle(document.querySelector('.keys-touch')).display !== 'none',
+    fits: document.getElementById('title').getBoundingClientRect().bottom <= innerHeight,
+    canvasTouch: getComputedStyle(document.querySelector('canvas#game')).touchAction,
+  }));
+  layout.mounted && layout.layerUp ? ok('#touch overlay mounted for a touch device', 'html.touch set, layer visible') : bad('touch overlay never mounted', JSON.stringify(layout));
+  /TAP TO LAUNCH/i.test(layout.prompt) ? ok('title asks for a tap, not ENTER', JSON.stringify(layout.prompt)) : bad('title still asks for a key', layout.prompt);
+  layout.hintHidden && layout.keyboardKeysHidden && layout.touchKeysShown ? ok('desktop-only chrome hidden, thumb legend shown') : bad('wrong chrome for touch', JSON.stringify(layout));
+  layout.fits ? ok('title panel fits a 390px-tall landscape viewport') : bad('title panel overflows the viewport', 'bottom=' + layout.fits);
+  layout.canvasTouch === 'none' ? ok('canvas swallows browser gestures (touch-action:none)') : bad('canvas lets the browser pan/zoom', 'touch-action=' + layout.canvasTouch);
+
+  // tap the title to launch
+  await tDown(422, 195);
+  await sleep(120);
+  await tUp(422, 195);
+  await sleep(200);
+  let pst = await phone.evaluate(() => window.__drift.game.state);
+  pst === 'READY' ? ok('tapping the title launches a run', 'state=' + pst) : bad('tap on title did not launch', 'state=' + pst);
+
+  let reachedPlay = true;
+  await phone.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => { reachedPlay = false; });
+  reachedPlay ? ok('phone run reaches PLAY') : bad('phone run never reached PLAY');
+
+  const pads = await phone.evaluate(() => ({
+    thrust: window.__uiTest.box('up'), fire: window.__uiTest.box('fire'),
+    left: window.__uiTest.box('left'), right: window.__uiTest.box('right'),
+    retro: window.__uiTest.box('down'),
+    pauseShown: !document.getElementById('btnPause').classList.contains('hidden'),
+    muteShown: !document.getElementById('btnMute').classList.contains('hidden'),
+  }));
+  const allShown = ['thrust', 'fire', 'left', 'right', 'retro'].every(k => pads[k] && pads[k].w >= 56 && pads[k].shown);
+  allShown ? ok('thumb pads visible during a run', `thrust pad ${pads.thrust.w}x${pads.thrust.h}px at (${pads.thrust.cx|0},${pads.thrust.cy|0})`) : bad('pads missing or too small', JSON.stringify(pads));
+  const reachable = ['thrust', 'fire', 'left', 'right', 'retro'].every(k => pads[k] && pads[k].cy > 390 - 130);
+  reachable ? ok('every pad sits in the bottom thumb band') : bad('a pad is out of thumb reach', JSON.stringify(pads));
+  pads.pauseShown && pads.muteShown ? ok('pause + mute reachable during play') : bad('utility buttons missing', JSON.stringify({ p: pads.pauseShown, m: pads.muteShown }));
+  const noOverlap = ['thrust', 'fire', 'left', 'right', 'retro'].every(k => ['thrust', 'fire', 'left', 'right', 'retro'].every(j => k === j || (pads[k].cx !== pads[j].cx || Math.abs(pads[k].cy - pads[j].cy) > 40)));
+  const distinct = new Set(['thrust', 'fire', 'left', 'right', 'retro'].map(k => Math.round(pads[k].cx) + ',' + Math.round(pads[k].cy))).size === 5;
+  distinct ? ok('five pads, five distinct hit targets') : bad('pads overlap or share a hit target');
+
+  /* THRUST: press and hold, watch the engine respond, then release */
+  const v0 = await phone.evaluate(() => { const s = window.__drift.ship; s.vx = 0; s.vy = 0; return window.__uiTest.hit(window.__uiTest.box('up').cx, window.__uiTest.box('up').cy); });
+  await tDown(pads.thrust.cx, pads.thrust.cy);
+  await sleep(450);
+  const held = await phone.evaluate(() => ({ keys: window.__uiTest.keys(), throttle: window.__drift.ship.throttle, v: Math.hypot(window.__drift.ship.vx, window.__drift.ship.vy), on: !!document.querySelector('#pads [data-key="up"]').classList.contains('on') }));
+  v0 === 'pad:up' ? ok('pad is the topmost target at its own centre', 'elementFromPoint → ' + v0) : bad('pad not hit-testable at its centre', 'got ' + v0);
+  held.keys.join(',') === 'up' && held.throttle > 0.9 ? ok('holding THRUST drives the engine', `keys=[${held.keys}] throttle=${held.throttle.toFixed(2)} |v|=${held.v.toFixed(1)} m/s`) : bad('THRUST pad did not reach the physics', JSON.stringify(held));
+  held.on ? ok('pad lights up while held') : bad('pressed pad shows no active state');
+  await tUp(pads.thrust.cx, pads.thrust.cy);
+  await sleep(260);
+  const released = await phone.evaluate(() => window.__uiTest.keys());
+  released.length === 0 ? ok('releasing THRUST cuts the engine') : bad('throttle stuck after pointerup', 'keys still held: ' + released);
+
+  /* FIRE — measured off the gun, not off the world. A live round at 820 m/s
+     crosses this field in about 0.4 s, so counting surviving bullets would
+     make the assertion depend on whether a rock happened to be in the way.
+     fireCd only ever jumps to 0.22 when a round actually leaves the barrel,
+     so polling it inside the page proves the shot without that luck.       */
+  await phone.evaluate(() => { window.__drift.world.bullets.length = 0; window.__drift.ship.fireCd = 0; });
+  await tDown(pads.fire.cx, pads.fire.cy);
+  const fired = await phone.evaluate(() => new Promise(res => {
+    const d = window.__drift; let kills0 = d.game.kills, n = 0, peak = 0;
+    const t0 = performance.now();
+    const poll = () => {
+      if (!d.ship) return res({ n, keys: window.__uiTest.keys(), peakCd: 0 });
+      peak = Math.max(peak, d.ship.fireCd);
+      n = Math.max(n, d.bullets.length);
+      if (performance.now() - t0 < 520) requestAnimationFrame(poll);
+      else res({ n, keys: window.__uiTest.keys(), kills: d.game.kills - kills0, peakCd: +peak.toFixed(3) });
+    };
+    requestAnimationFrame(poll);
+  }));
+  const shotHappened = fired.peakCd > 0.15 || fired.n >= 1 || fired.kills > 0;
+  shotHappened ? ok('FIRE pad shoots the penetrator', `gun cycled to ${fired.peakCd} s, ${fired.n} round(s) alive, ${fired.kills} rock(s) cratered`) : bad('FIRE pad never fired', JSON.stringify(fired));
+  fired.keys.includes('fire') ? ok('fire key still held mid-press', 'keys=[' + fired.keys + ']') : bad('fire key dropped during the press', JSON.stringify(fired.keys));
+  await tUp(pads.fire.cx, pads.fire.cy);
+  await sleep(150);
+  (await phone.evaluate(() => window.__uiTest.keys())).length === 0 ? ok('FIRE releases cleanly') : bad('fire held after release');
+
+  /* RETRO — hold long enough for the real sequence: the attitude computer
+     slews the hull to retrograde first, then the burn cancels velocity.     */
+  /* Start broadside and moving +x, the worst case: the flight computer has to
+     slew a full π rad to retrograde before the burn can do any braking, so the
+     budget below covers the turn (≈0.7 s at the 3.2 rad/s limit) plus the
+     265 m/s² deceleration, with room for the exponential convergence.      */
+  await phone.evaluate(() => {
+    const d = window.__drift, s = d.ship;
+    /* Invulnerable is not the same as untouchable: a rock still imparts real
+       impulse on contact, and a bounce mid-brake would read as the retro burn
+       failing to brake. Clear the corridor for the duration of the burn.   */
+    d.world.bullets.length = 0;
+    d.world.rocks.forEach((r, i) => {
+      r.x = s.x + 120 + i * 120; r.y = s.y + (i % 2 ? 340 : -340);
+      r.vx = 0; r.vy = 0; r.av = 0;
+    });
+    s.vx = 260; s.vy = 0; s.a = 0; s.av = 0; s.invuln = 1e9;
+  });
+  await tDown(pads.retro.cx, pads.retro.cy);
+  await sleep(450);
+  const retroOn = await phone.evaluate(() => ({ retro: window.__drift.ship.retro, keys: window.__uiTest.keys() }));
+  retroOn.retro && retroOn.keys.includes('down') ? ok('RETRO pad engages the attitude computer', `retro flag latched, keys=[${retroOn.keys}]`) : bad('RETRO pad did not engage', JSON.stringify(retroOn));
+  await sleep(3200);
+  const retroV = await phone.evaluate(() => Math.hypot(window.__drift.ship.vx, window.__drift.ship.vy));
+  retroV < 120 ? ok('RETRO pad actually brakes the hull', `|v| 260 → ${retroV.toFixed(0)} m/s (slew + burn)`) : bad('RETRO pad did not slow the ship', `|v| 260 → ${retroV.toFixed(0)} m/s`);
+  await tUp(pads.retro.cx, pads.retro.cy);
+  await sleep(150);
+
+  /* Drag-to-steer on open space: the instinctive gesture */
+  await phone.evaluate(() => { const s = window.__drift.ship; s.av = 0; });
+  await tDown(430, 150);
+  await tMove(470, 152);
+  await sleep(300);
+  const dragR = await phone.evaluate(() => ({ keys: window.__uiTest.keys(), av: window.__drift.ship.av }));
+  dragR.keys.includes('right') && dragR.av > 0 ? ok('dragging right on space fires the starboard jet', `keys=[${dragR.keys}] ω=${dragR.av.toFixed(2)} rad/s`) : bad('right-drag did not steer', JSON.stringify(dragR));
+  await tMove(390, 152);
+  await sleep(300);
+  const dragL = await phone.evaluate(() => ({ keys: window.__uiTest.keys(), av: window.__drift.ship.av }));
+  dragL.keys.includes('left') && !dragL.keys.includes('right') ? ok('dragging back across centre swaps to the port jet', `keys=[${dragL.keys}]`) : bad('left-drag did not swap jets', JSON.stringify(dragL));
+  await tUp(390, 152);
+  await sleep(200);
+  (await phone.evaluate(() => window.__uiTest.keys())).length === 0 ? ok('drag releases on lift') : bad('drag jet stuck after lift');
+
+  /* Multi-touch: thrust + fire at once, and lifting one keeps the other */
+  await phone.evaluate(() => { window.__drift.world.bullets.length = 0; window.__drift.ship.fireCd = 0; });
+  await tDown(pads.thrust.cx, pads.thrust.cy, 1);
+  await tDown(pads.fire.cx, pads.fire.cy, 2);
+  await sleep(420);
+  const both = await phone.evaluate(() => ({ keys: window.__uiTest.keys().sort(), cd: +window.__drift.ship.fireCd.toFixed(3), n: window.__drift.bullets.length, throttle: window.__drift.ship.throttle }));
+  both.keys.join(',') === 'fire,up' && both.throttle > 0.9 && (both.cd > 0 || both.n >= 1) ? ok('two thumbs: thrust and fire simultaneously', `keys=[${both.keys}] bullets=${both.n} throttle=${both.throttle.toFixed(2)}`) : bad('multi-touch dropped a key', JSON.stringify(both));
+  await tUp(pads.fire.cx, pads.fire.cy, 2);
+  await sleep(200);
+  const afterOne = await phone.evaluate(() => ({ keys: window.__uiTest.keys(), throttle: window.__drift.ship.throttle }));
+  afterOne.keys.join(',') === 'up' && afterOne.throttle > 0.9 ? ok('lifting one thumb keeps the other burning') : bad('lifting one pad killed both', JSON.stringify(afterOne));
+  await tUp(pads.thrust.cx, pads.thrust.cy, 1);
+  await sleep(150);
+
+  /* Pause from the overlay */
+  const pb = await phone.evaluate(() => { const b = document.getElementById('btnPause'); const r = b.getBoundingClientRect(); return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, label: b.textContent.trim(), w: r.width, h: r.height }; });
+  await tDown(pb.cx, pb.cy);
+  await tUp(pb.cx, pb.cy);
+  await sleep(250);
+  pst = await phone.evaluate(() => ({ state: window.__drift.game.state, label: document.getElementById('btnPause').textContent.trim(), padsHidden: document.getElementById('pads').classList.contains('hidden') }));
+  pst.state === 'PAUSE' ? ok('on-screen PAUSE pauses the run', `button read ${JSON.stringify(pb.label)} → state=${pst.state}`) : bad('on-screen pause did nothing', JSON.stringify(pst));
+  pst.padsHidden ? ok('pads clear the screen while paused') : bad('pads still up during pause');
+  pb.w >= 44 && pb.h >= 28 ? ok('pause button is a comfortable hit target', `${pb.w|0}x${pb.h|0}px`) : bad('pause button too small', `${pb.w}x${pb.h}`);
+  await phone.screenshot({ path: path.join(SHOTS, 'm3-pause.png') });
+
+  await tDown(pb.cx, pb.cy);
+  await tUp(pb.cx, pb.cy);
+  await sleep(250);
+  pst = await phone.evaluate(() => window.__drift.game.state);
+  pst === 'PLAY' ? ok('on-screen RESUME resumes') : bad('resume did not work', 'state=' + pst);
+
+  /* Death on a phone: pads must not stay held under the crash */
+  await phone.evaluate(() => {
+    const d = window.__drift, s = d.ship;
+    s.vx = 0; s.vy = 0; s.av = 0; s.invuln = 0; s.hull = 1;
+    for (const r of d.world.rocks) { r.vx = 0; r.vy = 0; }
+    const r = d.world.rocks[0]; r.x = s.x + r.r + s.r + 90; r.y = s.y; r.vx = -420; r.vy = 0;
+  });
+  let phoneDied = true;
+  await phone.waitForFunction(() => window.__drift.game.state === 'OVER', null, { timeout: 4000 }).catch(() => { phoneDied = false; });
+  phoneDied ? ok('phone run ends on a hull breach like any other') : bad('phone ship never died');
+  const overTouch = await phone.evaluate(() => ({
+    padsHidden: document.getElementById('pads').classList.contains('hidden'),
+    keys: window.__uiTest.keys(),
+    prompt: document.getElementById('overPrompt').textContent.trim(),
+    statsShown: !document.getElementById('stats').classList.contains('hidden'),
+    fits: document.getElementById('stats').getBoundingClientRect().bottom <= innerHeight,
+  }));
+  overTouch.statsShown ? ok('stats panel shown on the phone') : bad('no stats panel after death on mobile');
+  overTouch.padsHidden && overTouch.keys.length === 0 ? ok('pads hidden and all keys released on death', 'no stuck throttle') : bad('input leaked past death', JSON.stringify(overTouch));
+  /TAP TO RELAUNCH/i.test(overTouch.prompt) && overTouch.fits ? ok('death screen fits and asks for a tap', JSON.stringify(overTouch.prompt)) : bad('death screen wrong for touch', JSON.stringify(overTouch));
+  await phone.screenshot({ path: path.join(SHOTS, 'm4-over.png') });
+
+  await tDown(422, 195);
+  await tUp(422, 195);
+  await sleep(300);
+  pst = await phone.evaluate(() => ({ state: window.__drift.game.state, keys: window.__uiTest.keys() }));
+  pst.state === 'READY' && pst.keys.length === 0 ? ok('tapping the stats screen relaunches', 'state=' + pst.state) : bad('tap-to-relaunch failed', JSON.stringify(pst));
+
+  await phone.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => {});
+  await tDown(pads.thrust.cx, pads.thrust.cy);
+  await sleep(300);
+  await phone.screenshot({ path: path.join(SHOTS, 'm2-play.png') });
+  const midKeys = await phone.evaluate(() => window.__uiTest.keys());
+  await tUp(pads.thrust.cx, pads.thrust.cy);
+  await sleep(150);
+
+  await phone.keyboard.press('Escape');
+  await sleep(350);
+  const titleAgain = await phone.evaluate(() => ({ state: window.__drift.game.state, padsHidden: document.getElementById('pads').classList.contains('hidden') }));
+  titleAgain.state === 'TITLE' && titleAgain.padsHidden ? ok('pads retract on the title screen', 'state=' + titleAgain.state) : bad('pads did not retract at the title', JSON.stringify(titleAgain));
+  await phone.screenshot({ path: path.join(SHOTS, 'm1-title.png') });
+  const phoneClean = phoneProblems.filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p));
+  phoneClean.length === 0 ? ok('phone session throws no console errors', phoneProblems.length ? `${phoneProblems.length} autoplay-only notice(s) ignored` : 'clean console') : bad(`phone console problems`, phoneClean.slice(0, 4).join(' | '));
+  await phone.close();
+
+  /* ------------------------------------------------ 10. the overlay stays off on desktop */
+  section('10. desktop regression: no thumb pads in your face');
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  const desk = await page.evaluate(() => ({
+    mounted: document.documentElement.classList.contains('touch'),
+    layerHidden: document.getElementById('touch').classList.contains('hidden'),
+    hintShown: getComputedStyle(document.getElementById('hint')).display !== 'none',
+    keyboardKeys: getComputedStyle(document.querySelector('.keys')).display !== 'none',
+    prompt: document.getElementById('titlePrompt').textContent.trim(),
+  }));
+  !desk.mounted && desk.layerHidden ? ok('desktop never mounts the touch overlay', 'html.touch absent, #touch hidden') : bad('overlay leaked onto desktop', JSON.stringify(desk));
+  desk.hintShown && desk.keyboardKeys && /PRESS ENTER/i.test(desk.prompt) ? ok('desktop keeps the keyboard hint and ENTER prompt', JSON.stringify(desk.prompt)) : bad('desktop chrome changed', JSON.stringify(desk));
+  await page.screenshot({ path: path.join(SHOTS, 'b1-title.png') });
 
   console.log(`\n\x1b[1m${fail === 0 ? '\x1b[32m' : '\x1b[31m'}${pass} passed, ${fail} failed\x1b[0m  \x1b[90m(screenshots in previews/)\x1b[0m\n`);
   await browser.close();

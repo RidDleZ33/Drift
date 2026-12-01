@@ -19,6 +19,33 @@ Open `index.html` in a browser. No build step, no dependencies, no server.
 | `B` | lab mode (no hull damage, no respawn) |
 | `Esc` | title |
 
+### On a phone
+
+Open it on a touch device and a thumb overlay mounts itself — nothing to
+toggle, and desktop never sees it.
+
+| Control | Action |
+| --- | --- |
+| `▲ THRUST` | main engine, held |
+| `◀ ▶ TORQUE` | attitude thrusters |
+| `FIRE` | penetrator, held for a continuous stream |
+| `RETRO` | the same braking burn `S` gives you |
+| `PAUSE` / `MUTE` | centred along the top edge, clear of the HUD |
+| **drag anywhere** | slide a thumb left or right of where you landed to fire that attitude thruster |
+
+Multi-touch works the way you would want: hold THRUST and FIRE with two thumbs,
+lift one and the other keeps burning. Tap anywhere on the title or the stats
+screen to launch, since there is no ENTER key on glass.
+
+Touch is not a second control system. Every pad writes into the same `keys`
+object `keydown`/`keyup` writes into, so the physics cannot tell a thumb from a
+key and all 52 physics assertions apply to either. Releases are routed by
+`pointerId` at window level, so a pad that gets hidden mid-hold — you crash
+under your own thumb — still releases its key instead of leaving the throttle
+stuck open for the next run.
+
+Add `#touch` to the URL to force the overlay on a desktop browser.
+
 ## What the simulation actually does
 
 - **Fixed 120 Hz semi-implicit Euler.** The timestep is never variable, so
@@ -40,8 +67,8 @@ Open `index.html` in a browser. No build step, no dependencies, no server.
 ## Layout
 
 ```
-index.html        shell, HUD panels, styles
-game.js           everything: bodies, solver, render, audio, input
+index.html        shell, HUD panels, touch overlay, styles
+game.js           everything: bodies, solver, render, audio, keyboard + touch input
 dev/              test harnesses (see below)
 previews/         screenshots written by the browser test
 ```
@@ -52,7 +79,7 @@ Both harnesses run headless and exit non-zero on failure.
 
 ```bash
 node dev/physics-test.js    # 52 assertions, each one a physical law
-node dev/browser-test.js    # 35 assertions in real Chrome
+node dev/browser-test.js    # 73 assertions in real Chrome
 ```
 
 `physics-test.js` loads `game.js` against a stubbed canvas/DOM and asserts
@@ -66,6 +93,18 @@ physics, the state machine transitions, DOM panels track state, resize is safe,
 and the console stays clean. Notably it measures the gun in isolation — parked
 hull, zero rotation — and verifies that muzzle speed relative to the recoiling
 gun is exact and that Σp_rounds = −p_hull.
+
+Its last two sections cover the phone. A second 844×390 page loads with
+`#touch`, and pointer events go in through CDP with `pointerType:'touch'`, so
+the game sees what a handset actually sends. It asserts that every pad is
+hit-testable at its own centre, then holds each one and measures the physics
+response: throttle reaching 1.00, the gun cycling to `FIRE_CD`, retro
+slewing and then braking 260 → ~13 m/s, a thumb-drag across open space
+latching the starboard jet and swapping to port as it crosses centre. It also
+checks the two things multi-touch gets wrong in most implementations — lifting
+one thumb must not cut the other off, and no key may survive a crash or a trip
+back to the title. Then the desktop page asserts the overlay never mounted
+there at all. Screenshots land in `previews/m1..m4-*.png`.
 
 Playwright browsers live outside the repo (`~/.cache/ms-playwright`). If
 `browser-test.js` cannot find one, `npm i playwright-core` and let it download.

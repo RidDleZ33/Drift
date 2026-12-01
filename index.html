@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>DRIFT // Newtonian Asteroids</title>
 <style>
   :root{
@@ -14,7 +14,7 @@
     font-family:"SFMono-Regular",Menlo,Consolas,"DejaVu Sans Mono",monospace;
     color:#cfe9f2;
   }
-  #game{position:fixed;inset:0;display:block;image-rendering:auto}
+  #game{position:fixed;inset:0;display:block;image-rendering:auto;touch-action:none}
   #ui{position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center}
 
   .panel{
@@ -59,6 +59,70 @@
     font-size:11px;letter-spacing:.18em;color:rgba(140,180,200,.55);pointer-events:none;
     text-transform:uppercase;
   }
+
+  /* ------------------------------------------------------------ touch overlay
+     Hidden until game.js decides this is a touch device (it adds .touch to
+     <html> and un-hides #touch). Desktop never sees any of it.             */
+  #touch{
+    position:fixed;inset:0;z-index:6;pointer-events:none;
+    padding:0 max(14px,env(safe-area-inset-left)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-right));
+    display:flex;align-items:flex-end;justify-content:space-between;
+    font-family:inherit;
+  }
+  #pads{display:flex;align-items:flex-end;gap:10px;pointer-events:none}
+  #pads.hidden{display:none}
+  .cluster{display:flex;gap:8px;pointer-events:none}
+  .cluster.v{flex-direction:column;align-items:flex-end;gap:8px}
+  .pad{
+    pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    width:64px;height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    border:1px solid rgba(95,242,255,.34);border-radius:12px;
+    background:linear-gradient(180deg,rgba(8,20,30,.5),rgba(4,9,15,.62));
+    color:rgba(157,216,230,.75);font:600 17px/1 inherit;letter-spacing:.02em;
+    backdrop-filter:blur(2px);
+  }
+  .pad small{font-size:8.5px;letter-spacing:.14em;color:rgba(109,135,148,.9);text-transform:uppercase}
+  .pad.wide{width:78px}
+  .pad.fire{
+    width:88px;height:88px;border-color:rgba(255,180,84,.5);color:rgba(255,214,150,.9);
+    background:linear-gradient(180deg,rgba(40,24,6,.45),rgba(16,9,2,.6));font-size:15px;
+  }
+  .pad.on{
+    border-color:#fff;color:#031018;
+    background:linear-gradient(180deg,rgba(120,245,255,.92),rgba(60,190,230,.85));
+    box-shadow:0 0 22px rgba(95,242,255,.5)
+  }
+  .pad.fire.on{background:linear-gradient(180deg,rgba(255,214,140,.95),rgba(255,150,60,.9));box-shadow:0 0 24px rgba(255,180,84,.55)}
+
+  .btn{
+    pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent;
+    -webkit-user-select:none;user-select:none;
+    padding:9px 13px;border:1px solid rgba(95,242,255,.3);border-radius:8px;
+    background:rgba(4,9,15,.66);color:rgba(157,216,230,.8);
+    font:600 10px/1 inherit;letter-spacing:.2em;text-transform:uppercase;
+  }
+  .btn.hidden{display:none}
+  /* A centred pair up top: the canvas HUD already owns both corners with the
+     score and the field clock, so the buttons have to sit between them.     */
+  #btnPause{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(calc(-100% - 5px))}
+  #btnMute{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(5px)}
+
+  /* A thumb covers a lot of a phone screen, so shed the readouts the thumb
+     needs least and shrink the panels to fit landscape.                    */
+  html.touch #hint{display:none}
+  html.touch .panel{padding:20px 24px;max-width:min(560px,94vw)}
+  html.touch h1{font-size:clamp(30px,7vw,54px);margin-left:.34em}
+  html.touch .sub{font-size:10px;letter-spacing:.3em}
+  html.touch .keys{display:none}
+  html.touch .keys.keys-touch{display:grid}
+  html.touch .keys-touch{gap:6px 14px;font-size:12px;max-width:430px}
+  html.touch .note{display:none}
+  html.touch .prompt{margin-top:16px;font-size:12px;letter-spacing:.22em}
+  html.touch #stats table{font-size:11.5px}
+  html.touch #stats td{padding:3px 9px}
+  /* The keyboard list is the default; the thumb list only shows on touch. */
+  .keys-touch{display:none}
 </style>
 </head>
 <body>
@@ -76,6 +140,12 @@
       <b>S / &#8595;</b><span>retro: burn against your velocity vector</span>
       <b>P</b><span>pause &middot; <b>R</b> restart &middot; <b>M</b> mute</span>
     </div>
+    <div class="keys keys-touch">
+      <b>THRUST</b><span>hold the left pad &mdash; main engine, recoil applies</span>
+      <b>&#8592; &#8594;</b><span>attitude thrusters &mdash; or slide a thumb across space</span>
+      <b>FIRE</b><span>hold the right pad &mdash; 820 m/s, 3&nbsp;kg</span>
+      <b>RETRO</b><span>burn against your velocity vector</span>
+    </div>
     <div class="note">
       Every rock on screen is a rigid body: &tau;=I&alpha;, &radic;=I&omega;,
       integrated semi-implicitly at a fixed 120&nbsp;Hz and resolved with
@@ -84,7 +154,7 @@
       <u>spins you up</u>, and an impact only craters a rock when the specific
       energy 1/2&mu;v&sup2; clears the strength threshold. Nothing here is scripted.
     </div>
-    <div class="prompt">PRESS ENTER TO LAUNCH</div>
+    <div class="prompt" id="titlePrompt">PRESS ENTER TO LAUNCH</div>
   </div>
 
   <div class="panel hidden" id="stats">
@@ -97,11 +167,27 @@
       <tr><td>TOP SPEED</td><td id="sTop">0 m/s</td></tr>
       <tr><td>SCORE</td><td id="sScore">0</td></tr>
     </table>
-    <div class="prompt">PRESS R TO RELAUNCH</div>
+    <div class="prompt" id="overPrompt">PRESS R TO RELAUNCH</div>
   </div>
 </div>
 
 <div id="hint">W thrust &middot; A/D torque &middot; SPACE fire &middot; S retro &middot; P pause</div>
+
+<div id="touch" class="hidden">
+  <div id="pads" class="hidden">
+    <div class="cluster">
+      <button class="pad" data-key="left" type="button">&#9664;<small>torque</small></button>
+      <button class="pad" data-key="up" type="button">&#9650;<small>thrust</small></button>
+      <button class="pad" data-key="right" type="button">&#9654;<small>torque</small></button>
+    </div>
+    <div class="cluster">
+      <button class="pad wide" data-key="down" type="button">RETRO<small>brake burn</small></button>
+      <button class="pad fire" data-key="fire" type="button">FIRE<small>820 m/s</small></button>
+    </div>
+  </div>
+  <button class="btn hidden" id="btnPause" type="button">PAUSE</button>
+  <button class="btn hidden" id="btnMute" type="button">MUTE</button>
+</div>
 
 <script src="game.js"></script>
 </body>

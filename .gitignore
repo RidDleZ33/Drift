@@ -1,0 +1,12 @@
+# Dependencies for the test harnesses only — the game itself has none.
+# No trailing slash: node_modules is currently a symlink, and git matches
+# symlinks as plain files, so `node_modules/` would fail to ignore it.
+node_modules
+package-lock.json
+
+# Screenshots written by dev/browser-test.js on every run.
+previews/
+
+# OS / editor noise
+.DS_Store
+*.log

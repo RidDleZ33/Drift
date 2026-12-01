@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>DRIFT // Newtonian Asteroids</title>
+<style>
+  :root{
+    --cy:#5ff2ff; --am:#ffb454; --mag:#ff5fa2; --dim:#6d8794; --bg:#04070c;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--bg);overflow:hidden}
+  body{
+    font-family:"SFMono-Regular",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+    color:#cfe9f2;
+  }
+  #game{position:fixed;inset:0;display:block;image-rendering:auto}
+  #ui{position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center}
+
+  .panel{
+    pointer-events:auto;
+    background:linear-gradient(180deg,rgba(6,16,24,.9),rgba(4,8,14,.94));
+    border:1px solid rgba(95,242,255,.35);
+    box-shadow:0 0 40px rgba(0,190,255,.12), inset 0 0 60px rgba(0,120,180,.07);
+    padding:34px 46px;text-align:center;max-width:min(680px,90vw);
+    backdrop-filter:blur(3px);
+  }
+  .panel:before{
+    content:"";position:absolute;inset:-1px;pointer-events:none;
+    border-left:2px solid var(--cy);border-right:2px solid var(--cy);
+    transform:scaleY(.35);opacity:.7;
+  }
+  h1{
+    font-size:clamp(42px,9vw,86px);letter-spacing:.34em;font-weight:700;
+    color:#eafcff;text-shadow:0 0 18px rgba(95,242,255,.75),0 0 60px rgba(0,180,255,.35);
+    margin-left:.34em;
+  }
+  .sub{
+    margin-top:6px;color:var(--am);letter-spacing:.42em;font-size:12px;
+    text-transform:uppercase;text-shadow:0 0 12px rgba(255,180,84,.5)
+  }
+  hr{border:0;border-top:1px solid rgba(95,242,255,.22);margin:22px auto;max-width:420px}
+  .keys{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;text-align:left;font-size:13px;line-height:1.5;margin:0 auto;max-width:470px}
+  .keys b{color:var(--cy);font-weight:600;letter-spacing:.08em;white-space:nowrap}
+  .note{margin-top:20px;font-size:11.5px;color:var(--dim);line-height:1.8;letter-spacing:.04em;text-align:left;max-width:520px}
+  .note u{color:#9fd8e6;text-decoration:none;border-bottom:1px dotted rgba(95,242,255,.4)}
+  .prompt{margin-top:26px;color:#fff;letter-spacing:.3em;font-size:14px;animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.25}50%{opacity:1}}
+  .hidden{display:none !important}
+
+  #stats h2{font-size:26px;letter-spacing:.3em;color:var(--mag);text-shadow:0 0 16px rgba(255,95,162,.6);margin-bottom:18px}
+  #stats table{margin:0 auto;font-size:13px;border-collapse:collapse}
+  #stats td{padding:4px 14px;text-align:left}
+  #stats td:last-child{color:#fff;text-align:right}
+  #stats tr td:first-child{color:var(--dim);letter-spacing:.12em}
+
+  #hint{
+    position:fixed;left:50%;bottom:18px;transform:translateX(-50%);
+    font-size:11px;letter-spacing:.18em;color:rgba(140,180,200,.55);pointer-events:none;
+    text-transform:uppercase;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="ui">
+  <div class="panel" id="title">
+    <h1>DRIFT</h1>
+    <div class="sub">Newtonian&nbsp;Asteroids</div>
+    <hr>
+    <div class="keys">
+      <b>W / &#8593;</b><span>main engine &mdash; 260 m/s&sup2;, watch the recoil</span>
+      <b>A &middot; D / &#8592; &#8594;</b><span>attitude thrusters &mdash; torque, not turning-in-place</span>
+      <b>SPACE</b><span>kinetic penetrator &mdash; 820 m/s muzzle, 3&nbsp;kg</span>
+      <b>S / &#8595;</b><span>retro: burn against your velocity vector</span>
+      <b>P</b><span>pause &middot; <b>R</b> restart &middot; <b>M</b> mute</span>
+    </div>
+    <div class="note">
+      Every rock on screen is a rigid body: &tau;=I&alpha;, &radic;=I&omega;,
+      integrated semi-implicitly at a fixed 120&nbsp;Hz and resolved with
+      sequential impulses (restitution&nbsp;0.9, Coulomb friction&nbsp;0.35).
+      Momentum is conserved, so <u>recoil pushes you backwards</u>, a grazing hit
+      <u>spins you up</u>, and an impact only craters a rock when the specific
+      energy 1/2&mu;v&sup2; clears the strength threshold. Nothing here is scripted.
+    </div>
+    <div class="prompt">PRESS ENTER TO LAUNCH</div>
+  </div>
+
+  <div class="panel hidden" id="stats">
+    <h2 id="overTitle">HULL BREACH</h2>
+    <table>
+      <tr><td>RUN TIME</td><td id="sTime">0.0 s</td></tr>
+      <tr><td>ROCKS CRATERED</td><td id="sKills">0</td></tr>
+      <tr><td>IMPACTS ABSORBED</td><td id="sHits">0</td></tr>
+      <tr><td>&Delta;v EXPENDED</td><td id="sDv">0 m/s</td></tr>
+      <tr><td>TOP SPEED</td><td id="sTop">0 m/s</td></tr>
+      <tr><td>SCORE</td><td id="sScore">0</td></tr>
+    </table>
+    <div class="prompt">PRESS R TO RELAUNCH</div>
+  </div>
+</div>
+
+<div id="hint">W thrust &middot; A/D torque &middot; SPACE fire &middot; S retro &middot; P pause</div>
+
+<script src="game.js"></script>
+</body>
+</html>

@@ -101,7 +101,9 @@ band 05   camera       {pan, scale} — render-path only          (Phase 0)
 band 22   gravity      Plummer softening + mutual kicks         (Phase 1)
 band 24   rails        Kepler elements + solveKepler            (Phase 3)
 band 26   warp         substep loop, suspended near contacts    (Phase 3, last)
-band 32   gen          seeded procedural system                 (Phase 3)
+band 32   gen          seeded procedural system — emits a manifest        (Phase 3)
+band 34   sysformat    manifest schema + load-time validator (pure)       (Phase 3)
+band 07   prng         seeded PRNG replacing rnd/rndi/pick                (Phase 0 prereq)
 band 44   instruments  readouts + noise + logbook               (Phase 4)
 ```
 
@@ -166,7 +168,10 @@ Any layout change must keep these three green. They are the reason "just split
 the file" is not a free move:
 
 1. `node dev/physics-test.js` — 52 assertions. Depends on `dev/stub.js` evaling
-   concatenated source and on the bare names its epilogue references.
+   concatenated source and on the bare names its epilogue references. Phase 3 adds
+   `dev/system-check.js`, which reuses this machinery as the plugin contract — every
+   bundled/pasted system run through the conservation assertions
+   ([`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md) §7.1).
 2. `node dev/browser-test.js` — 73 assertions in Chromium. Depends on
    `file://index.html` loading the game with one script tag.
 3. `node dev/regions.js` — the region contract itself.

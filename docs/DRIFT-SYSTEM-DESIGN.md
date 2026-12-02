@@ -172,7 +172,11 @@ discovered bodies take the finder's name. That is both accurate and better ficti
 
 ### 4.3 The seed is the save file
 `seed` → one integer, printable/shareable, fully determines elements, masses, materials, and
-disk placement. Two reasons: (a) "here's a system where you can do a 3-body slingshot in 4
+disk placement. (The system this seed unfolds into is one instance of a declarative, authorable,
+verifiable **system format** — see [`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md). The
+procedural generator is a *producer* of that format, not its definition. Note: "fully
+determines" is not implementable until `Math.random()` behind `rnd/rndi/pick` (`game.js:15-19`,
+43 call sites) is swapped for a seeded PRNG — a Phase 0 prerequisite for this and for §10.2 #9.) Two reasons: (a) "here's a system where you can do a 3-body slingshot in 4
 minutes" becomes a thing people send each other; (b) determinism is a test fixture — record
 the seed of any failed goal and reproduce it exactly.
 
@@ -503,7 +507,10 @@ formation-flying is done. This is the honest replacement for a "gravity arena".
 ## 10. Code plan and test strategy
 
 Module layout, region layering and the split plan are engineering-facing and live in
-[`DRIFT-ARCHITECTURE.md`](DRIFT-ARCHITECTURE.md). This section covers what the *physics* work
+[`DRIFT-ARCHITECTURE.md`](DRIFT-ARCHITECTURE.md). The declarative, authorable system format
+(elements, material ids, sandbox dials, load-time stability validation, the three load tiers)
+lives in [`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md) — Phase 3's generator emits it, it
+is not the generator's private representation. This section covers what the *physics* work
 touches; `node dev/regions.js` enforces the layering the phases below depend on.
 
 ### 10.1 What stays, what changes

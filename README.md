@@ -69,17 +69,25 @@ Add `#touch` to the URL to force the overlay on a desktop browser.
 ```
 index.html        shell, HUD panels, touch overlay, styles
 game.js           everything: bodies, solver, render, audio, keyboard + touch input
+docs/             design spec, physics plan, architecture & module plan
 dev/              test harnesses (see below)
 previews/         screenshots written by the browser test
 ```
 
+`game.js` is one file on purpose — `file://` forbids ES modules, and the headless
+harness evals it whole. It is tagged into 20 ordered regions (`@region NN:id`)
+and `node dev/regions.js` enforces the layering, so a future physical split
+stays mechanical rather than archaeological. The reasoning and the split trigger
+are in [`docs/DRIFT-ARCHITECTURE.md`](docs/DRIFT-ARCHITECTURE.md).
+
 ## Tests
 
-Both harnesses run headless and exit non-zero on failure.
+All three run headless and exit non-zero on failure.
 
 ```bash
 node dev/physics-test.js    # 52 assertions, each one a physical law
 node dev/browser-test.js    # 73 assertions in real Chrome
+node dev/regions.js         # region layering, load-order, split budget
 ```
 
 `physics-test.js` loads `game.js` against a stubbed canvas/DOM and asserts

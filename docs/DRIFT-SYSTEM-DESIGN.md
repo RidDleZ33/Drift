@@ -502,14 +502,21 @@ formation-flying is done. This is the honest replacement for a "gravity arena".
 
 ## 10. Code plan and test strategy
 
+Module layout, region layering and the split plan are engineering-facing and live in
+[`DRIFT-ARCHITECTURE.md`](DRIFT-ARCHITECTURE.md). This section covers what the *physics* work
+touches; `node dev/regions.js` enforces the layering the phases below depend on.
+
 ### 10.1 What stays, what changes
 Unchanged: `Body`, `testPair`, `solveContact`, `projectPositions`, `broadphase`, `fracture`,
 the whole Arena mode, and the 52 assertions. `game.state` is a plain string machine
-(TITLE/READY/PLAY/PAUSE/OVER) at `game.js:620-859`, so a mode switch is one extra field, and
-`spawnField(n)` at `game.js:818` is the single spawn entry point System mode replaces.
+(TITLE/READY/PLAY/PAUSE/OVER) in regions `40:state`–`50:lifecycle`, so a mode switch is one
+extra field, and `spawnField(n)` in `50:lifecycle` is the single spawn entry point System mode
+replaces. (References below are by region id, not line number — line numbers go stale every
+time the file grows.)
 
 Add, in order:
-1. `MODE` selector; camera `{pan, scale}` in the render path only.
+1. `MODE` selector; camera `{pan, scale}` in the render path only — it gets its own band
+   (`05:camera`) so render can read it without creating a backward edge.
 2. `star` as a real `Body` + softened kick + **equal-and-opposite** reaction (verified:
    momentum relative error **2e-14**). A one-way fixed star fails **5 of the first 13**
    existing assertions.

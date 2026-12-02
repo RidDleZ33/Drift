@@ -1,0 +1,199 @@
+# DRIFT // architecture & the module plan
+
+Engineering-facing. This is where module layout, load-order rules and the test
+harness contract live, so `DRIFT-SYSTEM-DESIGN.md` can stay about physics and
+gameplay. Product decisions stay there; the code plan here only serves them.
+
+Status: **staged split — regions now, files at Phase 0/1.** Decided 2026-12-02
+by measurement, not preference. The measurements are reproduced by
+`node dev/regions.js`, which is part of the test loop alongside the two suites.
+
+---
+
+## 1. Why `game.js` is one file today
+
+Not taste. Two verified constraints:
+
+1. **`file://` forbids ES modules.** `dev/browser-test.js` loads the game over
+   `file://`. Chromium refuses a module script from that scheme
+   (observed: `REQFAIL …/src/main.js :: net::ERR_FAILED`), and a classic script
+   containing `import` throws `Cannot use import statement outside a module`.
+   So the current promise — *"Open `index.html`. No build step, no dependencies,
+   no server"* — is only satisfiable with exactly one classic script.
+2. **The headless harness evals the file.** `dev/stub.js` reads `game.js` and
+   `eval`s it against a stubbed canvas/DOM, then its epilogue references bare
+   names (`Body, Rock, world, game, CFG, step, fracture, contacts, broadphase,
+   …`). `dev/audit.js` and ~9 probes ride the same contract.
+
+Both are cheap to break, but each break is a product promise, not a refactor.
+
+## 2. What the single file actually costs
+
+Top-level `const`/`let`/`class` are not hoisted. Inside one file that works
+because functions execute after load; across two files it becomes a circular
+import. So the real coupling metric is **edge direction**, not edge count:
+
+| edge type | meaning | effect on a split |
+|---|---|---|
+| **forward** | consumer sits below the producer's declaration | free at runtime; costs one `import` per edge |
+| **backward** | consumer's code sits above the producer's declaration | legal today (function body), **circular import** tomorrow |
+
+Measured baseline (`node dev/regions.js`, 2026-12-02, game.js @ 1619 lines):
+
+```
+567 cross-region reference edges · 88 module-level symbols
+backward: 12 distinct symbols across 6 regions
+
+region         foreign ← producers (edges)                     backward reads
+solver           18   support:17 effects:17 viewport:8 …        sfx shake killShip game flash +1
+input             8   state:13 audio:4 lifecycle:4 touch:2      sfx startRun toTitle TOUCH paintPads +1
+touch             8   input:7 state:5 audio:5 viewport:2        sfx startRun
+step             26   config:13 effects:13 world:11 solver:9    sfx
+lifecycle        22   state:25 world:9 effects:9 support:6      sfx
+render           16   viewport:140 support:15 state:4 world:4   drawHUD
+boot hud loop rock effects audio rigid-body ship bullet          — none (cuttable clean)
+```
+
+Read of that table, and the reason a split is **not overdue**:
+
+* **The file is already load-order-correct.** The TDZ scan finds zero top-level
+  reads preceding their declaration, across all 419 declarations in the file
+  (88 of them module-level state). The obvious fear — "state declared later is
+  read earlier at top level" — does not exist here. **No reorder is warranted;**
+  that question was settled by measurement, which is why this change is 20
+  comment lines and not a churn commit.
+* **Every backward edge is a function body reading module state**, and they are
+  one symbol, `sfx`, plus three lifecycle functions and `drawHUD`. That is 12
+  symbols and nothing else. All six are deletable in minutes (declare `sfx`
+  before the solver; hoist the lifecycle functions; render calls HUD through a
+  registry). This is the whole cost of the physical split, and it is tiny.
+* **`render → viewport: 140 edges`** is the heaviest edge in the file and it is
+  forward. `W`, `ctx`, `canvas` are read by ~everything that draws. A split that
+  puts render in its own file must *pass* the viewport or accept importing it;
+  do not pretend this edge disappears.
+
+## 3. The region layering (the contract, not prose)
+
+Regions are tagged in-source as `/* @region NN:id — desc */`. The number band is
+the layer; **a region may depend only on a lower band, plus its own band.**
+`dev/regions.js` enforces ascending tags, top-level TDZ, the backward budget,
+and the line budget.
+
+```
+band 00  support, config, viewport        pure inputs — no game knowledge
+band 10  rigid-body, rock, ship, bullet   physics primitives
+band 14  effects                          particles/sparks/rings (momentum sinks)
+band 20  solver                           contacts, impulses, fracture
+band 30  world                            world container + broadphase
+band 40  state, input, touch              the state machine + all input
+band 50  lifecycle                        spawn/reset/start/kill/stats
+band 60  step                             step(dt): the fixed-step order
+band 70  render, hud                      drawing only — never mutates physics
+band 80  audio                            sfx
+band 90  loop, boot                       frame(now), bootstrap, __drift
+```
+
+Numbering is deliberate: gaps are reserved so a new SYSTEM subsystem lands in
+the right band without renumbering. Planned additions, with bands:
+
+```
+band 05   camera       {pan, scale} — render-path only          (Phase 0)
+band 22   gravity      Plummer softening + mutual kicks         (Phase 1)
+band 24   rails        Kepler elements + solveKepler            (Phase 3)
+band 26   warp         substep loop, suspended near contacts    (Phase 3, last)
+band 32   gen          seeded procedural system                 (Phase 3)
+band 44   instruments  readouts + noise + logbook               (Phase 4)
+```
+
+`camera` is band 05 rather than 70 so render can read it without a backward
+edge — that is the one placement decision that matters for the split.
+
+## 4. Rules that keep the file splittable
+
+1. **No new backward edges.** `dev/regions.js` ratchets: `BACKWARD_BUDGET = 12`.
+   Lower it when you delete one; raise it only with a sentence in the commit
+   message saying why.
+2. **`step(dt)` owns the integration order.** Gravity, rails and warp each get
+   their own band and expose one function; `step` calls them in order. Do not
+   let a new subsystem mutate bodies from inside its own band's top level.
+3. **Render never mutates.** `render`/`hud`/`camera` read state, never write
+   physics. Enforced by review, not by lint (yet).
+4. **Module state is declared before its first consumer's band.** If you cannot
+   satisfy that without reordering, you have found a real cycle — fix the
+   design, not the order.
+5. **No new top-level DOM reads outside band 02/91.** `const ctx` living in
+   `viewport` is what makes the render band testable headlessly; a stray
+   `document.getElementById` in band 20 would not be.
+6. **Everything tunable stays in `CFG`.** Units stay SI. The HUD numbers are
+   supposed to be checkable.
+
+## 5. The split trigger, and how the split goes
+
+`MAX_LINES = 2400` in `dev/regions.js`. Not a law — a point where the single
+file stops being a favour. When it trips, or when Phase 3's five new subsystems
+land (either first):
+
+```
+src/cfg.js          band 00-02          ← no imports
+src/bodies.js       band 10-14          ← imports cfg
+src/solver.js       band 20             ← imports cfg, bodies
+src/world.js        band 30
+src/state.js        band 40-50
+src/step.js         band 60             ← + gravity/rails/warp, their own files
+src/view.js         band 70-71          ← takes the viewport, imports nothing up-band
+src/audio.js        band 80
+src/main.js         band 90             ← owns window.__drift
+```
+
+Before cutting, delete the 12 backward symbols (§2). The cut is then mechanical.
+
+Delivery options at that point, with what each costs — pick one, do not straddle:
+
+| option | keeps | costs |
+|---|---|---|
+| **A. concatenate at test/dev time** (a 15-line `dev/build.js`, `game.js` generated) | `file://`, no server, the harness contract verbatim | a generated file; source map of regions to lines |
+| **B. ES modules + static server** | real import/export, no bundler | `index.html` stops working by double-click; `browser-test.js` needs a 20-line server; README promise rewritten honestly |
+| **C. classic multi-script** | no build, no server, real file split | a shared global namespace and manual load order — the current contract, spread wider |
+
+Default at trigger time: **A**, because it changes nothing the player or the
+tests observe. B is a legitimate later choice once the project outgrows a
+double-click demo; it should be argued on its own merits, not smuggled in with
+a refactor.
+
+## 6. Test harness contract
+
+Any layout change must keep these three green. They are the reason "just split
+the file" is not a free move:
+
+1. `node dev/physics-test.js` — 52 assertions. Depends on `dev/stub.js` evaling
+   concatenated source and on the bare names its epilogue references.
+2. `node dev/browser-test.js` — 73 assertions in Chromium. Depends on
+   `file://index.html` loading the game with one script tag.
+3. `node dev/regions.js` — the region contract itself.
+
+The `window.__drift` surface (band 91) is the only supported way for tests to
+reach internals. It is a public API of the project; extend it deliberately,
+never by accident, and never let production code read it.
+
+## 7. Verification record
+
+| check | result |
+|---|---|
+| region tags ascending, no duplicates | PASS (20 regions) |
+| top-level TDZ scan | PASS — no reorder needed |
+| backward-symbol budget | PASS — 12 ≤ 12, six regions listed by name |
+| foreign-symbol ceiling | PASS — worst `solver` 18 ≤ 42 |
+| line budget | PASS — 1619 ≤ 2400 |
+| `physics-test.js` | 52 passed, unchanged |
+| `game.js` diff | 20 insertions, all `@region` comment lines; zero behaviour change |
+
+## 8. Open items
+
+1. `regions.js` treats regex literals as a known blind spot; no top-level
+   declaration lives inside one today, so it is documented rather than handled.
+2. The `render → viewport` edge (140) is the one worth actually cutting for
+   testability: passing `ctx`/`W` into draw functions would let the render band
+   be asserted directly instead of stubbed. Worth doing with Phase 0's camera,
+   since the camera changes every call site anyway.
+3. If option B is ever chosen, `browser-test.js`'s `file://` URL and
+   `stub.js`'s `eval` both change; budget that as a half-day, not a side effect.

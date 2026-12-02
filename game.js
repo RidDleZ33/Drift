@@ -7,6 +7,7 @@
    ========================================================================== */
 'use strict';
 
+/* @region 00:support — math/format helpers — zero dependencies */
 /* ------------------------------------------------------------------ helpers */
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -24,6 +25,7 @@ function fmt(n) {
   return a < 10 ? s + a.toFixed(2) : s + a.toFixed(0);
 }
 
+/* @region 01:config — CFG — every physical constant, real SI units */
 /* ------------------------------------------------------------------- config */
 /* 1 pixel == 1 metre. Velocities are therefore read as m/s, forces as N.    */
 const CFG = {
@@ -59,6 +61,7 @@ const CFG = {
   BODY_CAP: 130,
 };
 
+/* @region 02:viewport — W + canvas/ctx binding, torus wrap geometry */
 /* --------------------------------------------------------------------- world */
 const W = { w: 0, h: 0, dpr: 1 };
 const canvas = document.getElementById('game');
@@ -78,6 +81,7 @@ function wrapPointSoft(p) {
   p.y = ((p.y % W.h) + W.h) % W.h;
 }
 
+/* @region 10:rigid-body — Body base class — mass/inertia, semi-implicit Euler */
 /* ==========================================================================
    RIGID BODY
    ========================================================================== */
@@ -111,6 +115,7 @@ class Body {
   }
 }
 
+/* @region 11:rock — Rock — tiered radius, mass-conserving fracture */
 /* ==========================================================================
    ROCK — an irregular polygon, but collidable as a circle (every vertex sits
    on the collision circle, so the silhouette and the physics agree).
@@ -175,6 +180,7 @@ class Rock extends Body {
   }
 }
 
+/* @region 12:ship — Ship — thrust/torque as forces, hull integrity */
 /* ==========================================================================
    SHIP
    ========================================================================== */
@@ -200,6 +206,7 @@ class Ship extends Body {
   }
 }
 
+/* @region 13:bullet — Bullet — Galilean muzzle velocity, recoil on the gun */
 /* ==========================================================================
    BULLET — a 3 kg penetrator. Muzzle velocity is relative to the ship, so
    firing while moving adds your own momentum (Galilean addition, no faking).
@@ -225,6 +232,7 @@ class Bullet extends Body {
   }
 }
 
+/* @region 14:effects — particles/sparks/rings — momentum-carrying exhaust */
 /* ------------------------------------------------------------------- effects */
 const particles = [];
 const rings = [];
@@ -268,6 +276,7 @@ function chunk(x, y, vx, vy, len, life, color) {
   sparks.push({ x, y, vx, vy, len, life, max: life, a: rnd(TAU), av: rnd(-8, 8), color });
 }
 
+/* @region 20:solver — contact detect + sequential impulses + Baumgarte */
 /* ==========================================================================
    CONTACT DETECTION + RESOLUTION
    ========================================================================== */
@@ -544,6 +553,7 @@ function fracture(rock, nx, ny) {
 const wrapX = v => ((v % W.w) + W.w) % W.w;
 const wrapY = v => ((v % W.h) + W.h) % W.h;
 
+/* @region 30:world — world container + broadphase grid */
 /* ==========================================================================
    WORLD
    ========================================================================== */
@@ -565,6 +575,7 @@ const broadphase = {
   },
 };
 
+/* @region 40:state — game object — the TITLE/READY/PLAY/PAUSE/OVER machine */
 /* ==========================================================================
    GAME STATE
    ========================================================================== */
@@ -576,6 +587,7 @@ const game = {
 };
 let shake = 0, flash = 0, timeAcc = 0, paused = false;
 
+/* @region 41:input — keys/KEYMAP — keyboard, panels, banner, run commands */
 /* ------------------------------------------------------------------- inputs */
 const keys = Object.create(null);
 const KEYMAP = {
@@ -633,6 +645,7 @@ function toggleMute() {
   sfx.master && (sfx.master.gain.value = game.muted ? 0 : 0.85);
 }
 
+/* @region 42:touch — thumb overlay — writes into `keys`, refcounted by pointer */
 /* ==========================================================================
    TOUCH — a thumb overlay for phones.
 
@@ -812,6 +825,7 @@ function syncTouchUI() {
 
 initTouch();
 
+/* @region 50:lifecycle — spawn/reset/start/kill/stats — run bookkeeping */
 /* ==========================================================================
    RUN LIFECYCLE
    ========================================================================== */
@@ -900,6 +914,7 @@ function nextField() {
   sfx.spin();
 }
 
+/* @region 60:step — step(dt) — the fixed 120 Hz integration order */
 /* ==========================================================================
    PHYSICS STEP
    ========================================================================== */
@@ -1051,6 +1066,7 @@ function step(dt) {
   if (game.state === 'PLAY' && !game.sandbox && world.rocks.length === 0 && ship && !ship.dead) nextField();
 }
 
+/* @region 70:render — resize + drawRock/drawShip/drawBullet/render */
 /* ==========================================================================
    RENDER
    ========================================================================== */
@@ -1321,6 +1337,7 @@ function render(now) {
   drawHUD(now);
 }
 
+/* @region 71:hud — drawHUD — instrument readouts in real units */
 /* ------------------------------------------------------------------------- HUD */
 function mono(size, weight, letter) {
   ctx.font = (weight || 600) + ' ' + size + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -1447,6 +1464,7 @@ function drawHUD(now) {
   }
 }
 
+/* @region 80:audio — sfx — synthesised, no assets */
 /* ==========================================================================
    AUDIO — synthesised, no assets. Noise bed for the engine, blips for shots.
    ========================================================================== */
@@ -1527,6 +1545,7 @@ const sfx = {
   },
 };
 
+/* @region 90:loop — frame(now) — variable frame, fixed physics accumulator */
 /* ==========================================================================
    MAIN LOOP — variable frame, fixed physics
    ========================================================================== */
@@ -1563,6 +1582,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+/* @region 91:boot — bootstrap + window.__drift test surface */
 /* ---------------------------------------------------------------- bootstrapping */
 addEventListener('resize', resize);
 resize();

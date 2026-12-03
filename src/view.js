@@ -1,28 +1,34 @@
 /* DRIFT band 70-71 — render + HUD. Drawing only: reads state, never
-   mutates physics (ARCH §4 rule 3). The viewport (canvas/ctx/W) arrives
-   from band 02; the 140-edge render→viewport coupling stays as one import
-   per symbol until Phase 0b folds ctx/W into the draw signatures. */
-import { TAU, W, CFG, canvas, ctx, lerp, rnd, pick, fmt, clamp, wrapDelta, wrapPI } from './cfg.js';
+   mutates physics (ARCH §4 rule 3). The viewport trio {canvas, ctx, W} is
+   no longer imported by symbol — it arrives in a `vp` struct threaded
+   through every entry point (ARCH §8.2, cut folded in by Phase 0b): the
+   render band holds zero DOM bindings, and the one module that reads them
+   at top level is main.js, the proven entry point. World-space passes go
+   through the band-05 camera; ARENA pins it to the identity transform, so
+   ARENA pixels are the pre-0b pixels, exactly. */
+import { TAU, CFG, lerp, rnd, pick, fmt, clamp, wrapDelta, wrapPI } from './cfg.js';
 import { PAL, particles, sparks, rings } from './bodies.js';
 import { world } from './world.js';
 import { game, TOUCH } from './state.js';
+import { camera, apply as cameraApply, screenToWorld } from './05-camera.js';
 /* @region 70:render — resize + drawRock/drawShip/drawBullet/render */
 /* ==========================================================================
    RENDER
    ========================================================================== */
-function resize() {
+function resize(vp) {
+  const { canvas, W } = vp;
   W.w = innerWidth; W.h = innerHeight;
   W.dpr = Math.min(2, devicePixelRatio || 1);
   canvas.width = Math.round(W.w * W.dpr);
   canvas.height = Math.round(W.h * W.dpr);
   canvas.style.width = W.w + 'px';
   canvas.style.height = W.h + 'px';
-  stars.build();
+  stars.build(W);
 }
 /* ------------------------------------------------------------ star field --- */
 const stars = {
   layers: [],
-  build() {
+  build(W) {
     this.layers = [[], [], []];
     const n = Math.round((W.w * W.h) / 5200);
     for (let L = 0; L < 3; L++) {
@@ -38,7 +44,8 @@ const stars = {
     this.neb = [];
     for (let i = 0; i < 5; i++) this.neb.push({ x: rnd(W.w * 1.4), y: rnd(W.h * 1.4), r: rnd(180, 520), h: pick([192, 205, 320, 172, 42]) });
   },
-  draw(camx, camy) {
+  draw(vp, camx, camy) {
+    const { ctx, W } = vp;
     ctx.save();
     const par = [0.06, 0.16, 0.34];
     ctx.globalCompositeOperation = 'lighter';
@@ -67,7 +74,8 @@ const stars = {
   }
 };
 
-function drawRock(r) {
+function drawRock(vp, r) {
+  const ctx = vp.ctx;
   const n = r.vx0.length;
   ctx.save();
   ctx.translate(r.x, r.y); ctx.rotate(r.a);
@@ -109,7 +117,8 @@ function drawRock(r) {
   ctx.restore();
 }
 
-function drawShip(s) {
+function drawShip(vp, s) {
+  const ctx = vp.ctx;
   const blink = s.invuln > 0 && (Math.floor(s.invuln * 12) % 2 === 0);
   ctx.save();
   ctx.translate(s.x, s.y);
@@ -177,7 +186,8 @@ function drawShip(s) {
   }
 }
 
-function drawBullet(b) {
+function drawBullet(vp, b) {
+  const { ctx, W } = vp;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   // streak from momentum, wrapped-safe
@@ -191,28 +201,44 @@ function drawBullet(b) {
   ctx.restore();
 }
 
-function render(now) {
-  ctx.setTransform(W.dpr, 0, 0, W.dpr, 0, 0);
-  const sh = game.shake;
+function render(vp, now) {
+  const { ctx, W } = vp;
+  /* Shake and flash are ARENA decoration: screen furniture for the arcade
+     field. In SYSTEM mode the camera is the view, so neither touches the
+     frame — the values still decay in step(), render just declines to
+     spend them. (0b prompt, rule 5.)                                     */
+  const arena = game.mode !== 'SYSTEM';
+  const sh = arena ? game.shake : 0;
   const ox = sh > 0.1 ? rnd(-sh, sh) * 0.5 : 0, oy = sh > 0.1 ? rnd(-sh, sh) * 0.5 : 0;
 
-  // background
+  // background: screen-space, under the plain dpr transform
+  ctx.setTransform(W.dpr, 0, 0, W.dpr, 0, 0);
   const bg = ctx.createLinearGradient(0, 0, 0, W.h);
   bg.addColorStop(0, '#050a12'); bg.addColorStop(0.55, '#04070c'); bg.addColorStop(1, '#070510');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W.w, W.h);
 
-  const camx = world.ship ? world.ship.x : W.w / 2, camy = world.ship ? world.ship.y : W.h / 2;
-  stars.draw(camx, camy);
+  /* Parallax origin: ARENA follows the hull (pre-0b), SYSTEM follows the
+     look-at point, so the stars drift with the pan.                       */
+  const lookX = arena ? (world.ship ? world.ship.x : W.w / 2) : camera.pan.x;
+  const lookY = arena ? (world.ship ? world.ship.y : W.h / 2) : camera.pan.y;
+  stars.draw(vp, lookX, lookY);
 
+  /* World pass: one composed CTM, dpr · scale · pan (camera.apply). ARENA
+     pins scale=1, pan=centre — the CTM reduces to setTransform(dpr,…),
+     which is what render hardcoded pre-0b: zero pixel change.            */
+  cameraApply(ctx);
   ctx.save();
   ctx.translate(ox, oy);
 
-  // grid of faint ticks: a lab bench feel, wraps with the world
+  // grid of faint ticks: a lab bench feel, wraps with the world. Bounded
+  // by the visible world rect so a zoomed-out view stays covered; under
+  // the ARENA identity camera the bounds are 0…W and pixels are unchanged.
   ctx.strokeStyle = 'rgba(95,242,255,0.045)'; ctx.lineWidth = 1;
+  const tl = screenToWorld(0, 0), br = screenToWorld(W.w, W.h);
   const step = 120;
   ctx.beginPath();
-  for (let x = 0; x < W.w; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, W.h); }
-  for (let y = 0; y < W.h; y += step) { ctx.moveTo(0, y); ctx.lineTo(W.w, y); }
+  for (let x = Math.ceil(tl.x / step) * step; x < br.x; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, W.h); }
+  for (let y = Math.ceil(tl.y / step) * step; y < br.y; y += step) { ctx.moveTo(0, y); ctx.lineTo(W.w, y); }
   ctx.stroke();
 
   // world border: the periodic seam
@@ -230,13 +256,13 @@ function render(now) {
   ctx.restore();
 
   // rocks
-  for (const r of world.rocks) drawRock(r);
+  for (const r of world.rocks) drawRock(vp, r);
 
   // ship
-  if (world.ship) drawShip(world.ship);
+  if (world.ship) drawShip(vp, world.ship);
 
   // bullets
-  for (const b of world.bullets) drawBullet(b);
+  for (const b of world.bullets) drawBullet(vp, b);
 
   // sparks & debris chunks
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
@@ -267,31 +293,35 @@ function render(now) {
   ctx.restore();
   ctx.restore();
 
+  // back to screen space for overlay decoration and the HUD
+  ctx.setTransform(W.dpr, 0, 0, W.dpr, 0, 0);
+
   // flash
-  if (game.flash > 0.01) {
+  if (arena && game.flash > 0.01) {
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     ctx.fillStyle = 'rgba(180,230,255,' + game.flash * 0.16 + ')';
     ctx.fillRect(0, 0, W.w, W.h); ctx.restore();
   }
 
-  drawHUD(now);
+  drawHUD(vp, now);
 }
 
 /* @region 71:hud — drawHUD — instrument readouts in real units */
 /* ------------------------------------------------------------------------- HUD */
-function mono(size, weight, letter) {
+function mono(ctx, size, weight, letter) {
   ctx.font = (weight || 600) + ' ' + size + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   if ('letterSpacing' in ctx) ctx.letterSpacing = (letter || 0) + 'px';
 }
-function text(str, x, y, color, size, weight, align, letter, glow) {
-  mono(size, weight, letter);
+function text(ctx, str, x, y, color, size, weight, align, letter, glow) {
+  mono(ctx, size, weight, letter);
   ctx.textAlign = align || 'left'; ctx.textBaseline = 'alphabetic';
   if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
   ctx.fillStyle = color; ctx.fillText(str, x, y);
   ctx.shadowBlur = 0;
 }
 
-function drawHUD(now) {
+function drawHUD(vp, now) {
+  const { ctx, W } = vp;
   const s = world.ship;
   const pad = 22;
   /* The pads own the bottom of the screen on a phone, so the readouts that
@@ -300,15 +330,15 @@ function drawHUD(now) {
   const narrow = TOUCH.on || W.w < 760;
 
   // score
-  text(String(game.score).padStart(6, '0'), pad, 44, '#eafcff', 30, 700, 'left', 3, 12);
-  text('SCORE', pad, 62, 'rgba(109,135,148,0.9)', 10, 600, 'left', 4);
+  text(ctx, String(game.score).padStart(6, '0'), pad, 44, '#eafcff', 30, 700, 'left', 3, 12);
+  text(ctx, 'SCORE', pad, 62, 'rgba(109,135,148,0.9)', 10, 600, 'left', 4);
 
   // field + clock
   const t = game.t;
   const mm = Math.floor(t / 60), ss = (t % 60).toFixed(1).padStart(4, '0');
-  text('FIELD ' + String(game.field).padStart(2, '0'), W.w - pad, 34, PAL.am, 14, 700, 'right', 3, 8);
-  text(mm + ':' + ss, W.w - pad, 54, 'rgba(207,233,242,0.85)', 13, 600, 'right', 2);
-  text('BODIES ' + (world.rocks.length + world.bullets.length + (s ? 1 : 0)) + '  ROCKS ' + world.rocks.length,
+  text(ctx, 'FIELD ' + String(game.field).padStart(2, '0'), W.w - pad, 34, PAL.am, 14, 700, 'right', 3, 8);
+  text(ctx, mm + ':' + ss, W.w - pad, 54, 'rgba(207,233,242,0.85)', 13, 600, 'right', 2);
+  text(ctx, 'BODIES ' + (world.rocks.length + world.bullets.length + (s ? 1 : 0)) + '  ROCKS ' + world.rocks.length,
     W.w - pad, 72, 'rgba(109,135,148,0.85)', 10, 600, 'right', 2);
 
   if (s) {
@@ -322,8 +352,8 @@ function drawHUD(now) {
     ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 12;
     ctx.fillRect(bx, by, bw * hp, bh); ctx.restore();
     ctx.strokeStyle = 'rgba(95,242,255,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(bx - 0.5, by - 0.5, bw + 1, bh + 1);
-    text('HULL INTEGRITY', bx, by - 8, 'rgba(109,135,148,0.95)', 10, 600, 'left', 3);
-    text((hp * 100).toFixed(0) + '%', bx + bw + 10, by + 9, col, 12, 700, 'left', 1);
+    text(ctx, 'HULL INTEGRITY', bx, by - 8, 'rgba(109,135,148,0.95)', 10, 600, 'left', 3);
+    text(ctx, (hp * 100).toFixed(0) + '%', bx + bw + 10, by + 9, col, 12, 700, 'left', 1);
 
     // telemetry readout, centred at the bottom
     const cx = W.w / 2, cy = innerHeight - (narrow ? 30 : 26) - bot;
@@ -343,16 +373,16 @@ function drawHUD(now) {
     /* Narrow screen: the full readout is a line too wide for the space either
        side of the hull bar, so it wraps into two rows instead of colliding. */
     if (narrow) {
-      text(lines.slice(0, 4).join('  '), cx, cy, 'rgba(157,216,230,0.75)', 10.5, 600, 'center', 0.5);
-      text(lines.slice(4).join('  '), cx, cy - 15, 'rgba(157,216,230,0.55)', 10.5, 600, 'center', 0.5);
+      text(ctx, lines.slice(0, 4).join('  '), cx, cy, 'rgba(157,216,230,0.75)', 10.5, 600, 'center', 0.5);
+      text(ctx, lines.slice(4).join('  '), cx, cy - 15, 'rgba(157,216,230,0.55)', 10.5, 600, 'center', 0.5);
       const warn = cy - 34;
-      if (s.retro) text('RETRO BURN', cx, warn, PAL.gr, 11, 700, 'center', 4, 10);
-      else if (sep > 90 && sp > 60) text('COASTING \u2014 HOLD RETRO TO STOP', cx, warn, 'rgba(255,95,162,0.8)', 10, 600, 'center', 2);
+      if (s.retro) text(ctx, 'RETRO BURN', cx, warn, PAL.gr, 11, 700, 'center', 4, 10);
+      else if (sep > 90 && sp > 60) text(ctx, 'COASTING \u2014 HOLD RETRO TO STOP', cx, warn, 'rgba(255,95,162,0.8)', 10, 600, 'center', 2);
     } else {
       let str = lines.join('   ');
-      text(str, cx, cy, 'rgba(157,216,230,0.75)', 11, 600, 'center', 1);
-      if (s.retro) text('RETRO BURN', cx, cy - 18, PAL.gr, 12, 700, 'center', 4, 10);
-      else if (sep > 90 && sp > 60) text('COASTING \u2014 BURN RETRO (S) TO STOP', cx, cy - 18, 'rgba(255,95,162,0.8)', 11, 600, 'center', 3);
+      text(ctx, str, cx, cy, 'rgba(157,216,230,0.75)', 11, 600, 'center', 1);
+      if (s.retro) text(ctx, 'RETRO BURN', cx, cy - 18, PAL.gr, 12, 700, 'center', 4, 10);
+      else if (sep > 90 && sp > 60) text(ctx, 'COASTING \u2014 BURN RETRO (S) TO STOP', cx, cy - 18, 'rgba(255,95,162,0.8)', 11, 600, 'center', 3);
     }
 
     // hull damage vignette
@@ -383,14 +413,14 @@ function drawHUD(now) {
         '  \u03c9 ' + b.av.toFixed(2).padStart(6));
     }
     const x = W.w - pad, y = 100;
-    rows.forEach((r, i) => text(r, x, y + i * 15, i === 0 ? 'rgba(95,242,255,0.8)' : 'rgba(109,135,148,0.8)', 10.5, 600, 'right', 0.5));
+    rows.forEach((r, i) => text(ctx, r, x, y + i * 15, i === 0 ? 'rgba(95,242,255,0.8)' : 'rgba(109,135,148,0.8)', 10.5, 600, 'right', 0.5));
   }
 
   // banner
   if (game.banner > 0) {
     const a = clamp(game.banner * 1.6, 0, 1);
     ctx.save(); ctx.globalAlpha = a;
-    text(game.bannerText, W.w / 2, W.h * 0.36, '#eafcff', Math.min(46, W.w * 0.05), 700, 'center', 8, 22);
+    text(ctx, game.bannerText, W.w / 2, W.h * 0.36, '#eafcff', Math.min(46, W.w * 0.05), 700, 'center', 8, 22);
     ctx.restore();
     ctx.strokeStyle = 'rgba(95,242,255,' + a * 0.5 + ')'; ctx.lineWidth = 1;
     const bw2 = Math.min(520, W.w * 0.6);

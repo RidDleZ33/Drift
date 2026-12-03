@@ -606,6 +606,161 @@ let URL = '';
   desk.hintShown && desk.keyboardKeys && /PRESS ENTER/i.test(desk.prompt) ? ok('desktop keeps the keyboard hint and ENTER prompt', JSON.stringify(desk.prompt)) : bad('desktop chrome changed', JSON.stringify(desk));
   await page.screenshot({ path: path.join(SHOTS, 'b1-title.png') });
 
+  /* ------------------------------------------------ 11. camera + MODE (0b)
+     The band-05 contract, asserted where it lives:
+       · boot defaults to ARENA and pins the camera to the identity transform;
+       · ARENA ignores wheel/drag/edge input — and even a harness-clobbered
+         camera cannot move the screen (per-frame re-pin);
+       · SYSTEM mode (#mode=system) responds: wheel zooms at the cursor
+         anchor, middle-drag pans, screen edges glide the view, PAUSE gates;
+       · pixels: a frozen ARENA frame is stable frame-to-frame, stays stable
+         under a pan attempt, and CHANGES when the same pan is allowed — the
+         camera reaches the screen in SYSTEM and not in ARENA.
+     The frame-to-frame determinism the pixel asserts lean on was measured
+     across launches (dev/pixel-probe.js); the cross-commit 0-of-921600-
+     pixel-diff proof against tag phase-0s-done lives there too.          */
+  section('11. camera: SYSTEM free-look, ARENA pinned');
+
+  const camIdle = await page.evaluate(() => {
+    const d = window.__drift, c = d.camera;
+    return { mode: d.mode, scale: c.scale, px: c.pan.x, py: c.pan.y, w: innerWidth, h: innerHeight };
+  });
+  camIdle.mode === 'ARENA' ? ok('#drift exposes mode; default boot stays ARENA', 'mode=' + camIdle.mode) : bad('wrong default mode', camIdle.mode);
+  (camIdle.scale === 1 && Math.abs(camIdle.px - camIdle.w / 2) < 1e-9 && Math.abs(camIdle.py - camIdle.h / 2) < 1e-9)
+    ? ok('ARENA camera is pinned to the identity transform', 'scale=1 pan=(' + camIdle.px + ',' + camIdle.py + ')')
+    : bad('camera not identity at ARENA', JSON.stringify(camIdle));
+
+  // ARENA ignores the camera inputs outright — wheel and middle-drag
+  await page.mouse.move(640, 360);
+  await page.keyboard.press('Enter');          // a launched run is the honest test bed
+  await page.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => {});
+  const beforeArena = await page.evaluate(() => JSON.stringify(window.__drift.camera));
+  await page.mouse.wheel(0, -240);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(540, 300, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  await sleep(300);
+  const afterArena = await page.evaluate(() => JSON.stringify(window.__drift.camera));
+  beforeArena === afterArena ? ok('ARENA swallows wheel + middle-drag: camera untouched', beforeArena) : bad('ARENA camera moved', beforeArena + ' → ' + afterArena);
+  await page.keyboard.press('Escape');        // back to TITLE for the pixel work
+  await sleep(250);
+
+  // pixel probe machinery: freeze the world, then hash the canvas in-page.
+  // A second page in one browser process can render a subtly different
+  // frame (measured), so every comparison below happens inside this page.
+  const PIXEL = async expr => page.evaluate(expr);
+  await PIXEL(async () => {
+    const M = await import('/src/main.js');   // same instance — module map is per origin
+    const d = window.__drift;
+    d.game.state = 'PAUSE';                   // loop renders; step() never runs
+    d.game.banner = 0; d.game.shake = 0; d.game.flash = 0;
+    const s = d.ship;
+    if (s) { s.vx = 0; s.vy = 0; s.av = 0; s.a = 0; s.invuln = 0; s.throttle = 0; s.retro = false; s.flash = 0; s.hull = 100; }
+    d.world.bullets.length = 0;
+    M.particles.length = 0; M.sparks.length = 0; M.rings.length = 0;
+    M.stars.draw = () => {};                  // kill the twinkle's phase drift
+    d.world.rocks.forEach((r, i) => {
+      r.x = 200 + i * 240; r.y = 160 + (i % 3) * 180;
+      r.vx = 0; r.vy = 0; r.av = 0; r.a = 0.5; r.glow = 0;
+    });
+    window.__pxHash = async () => {
+      const blob = await new Promise(res => document.querySelector('canvas#game').toBlob(res, 'image/png'));
+      const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
+    };
+    return true;
+  });
+  await sleep(250);                            // let one post-freeze frame land
+  const hA = await PIXEL(() => window.__pxHash());
+  await sleep(300);                            // ~18 frames of rAF pass between shots
+  const hB = await PIXEL(() => window.__pxHash());
+  hA === hB ? ok('frozen ARENA frame is pixel-stable across frames', hA.slice(0, 12)) : bad('frozen frame jitters', hA.slice(0, 12) + ' vs ' + hB.slice(0, 12));
+
+  // clobber the camera in ARENA: the next frame re-pins it, pixels unchanged
+  await PIXEL(() => { window.__drift.camera.pan.x += 333; return true; });
+  await sleep(200);
+  const hC = await PIXEL(() => window.__pxHash());
+  const pinnedBack = await PIXEL(() => ({ px: window.__drift.camera.pan.x, w: innerWidth }));
+  (hC === hA && Math.abs(pinnedBack.px - pinnedBack.w / 2) < 1e-9)
+    ? ok('ARENA re-pins a clobbered camera — pixels untouched', hC.slice(0, 12))
+    : bad('ARENA camera leak reached the screen', hC.slice(0, 12) + ' pan=' + pinnedBack.px);
+
+  // same pan, SYSTEM: the camera now owns the view, pixels must move
+  await PIXEL(() => { window.__drift.game.mode = 'SYSTEM'; window.__drift.camera.pan.x += 333; return true; });
+  await sleep(200);
+  const hD = await PIXEL(() => window.__pxHash());
+  hD !== hA ? ok('SYSTEM: the same camera pan reaches the screen', hA.slice(0, 8) + ' → ' + hD.slice(0, 8)) : bad('SYSTEM pan changed nothing', hD.slice(0, 12));
+  await PIXEL(() => { window.__drift.game.mode = 'ARENA'; window.__drift.camera.pan.x = innerWidth / 2; return true; });
+
+  // fresh page: SYSTEM boots from the comma-list hash, input drives the view
+  const sys = await ctx.newPage();
+  const sysProblems = [];
+  sys.on('pageerror', e => sysProblems.push('PAGEERROR: ' + e.message));
+  sys.on('console', m => { if (m.type() === 'error') sysProblems.push('CONSOLE ERROR: ' + m.text()); });
+  await sys.goto(URL + '#seed=20261203,#mode=system', { waitUntil: 'load' });
+  await sleep(400);
+  const sysBoot = await sys.evaluate(() => ({ mode: window.__drift.mode, pin: window.__drift.seedPin, scale: window.__drift.camera.scale }));
+  (sysBoot.mode === 'SYSTEM' && sysBoot.pin === 20261203)
+    ? ok('#seed=N,#mode=system coexist in one hash — SYSTEM boots, seed pinned', 'mode=' + sysBoot.mode + ' seed=' + sysBoot.pin) : bad('hash mode/seed parsing broken', JSON.stringify(sysBoot));
+  await sys.keyboard.press('Enter');
+  await sys.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => {});
+
+  /* Wheel zoom: anchored at the cursor, reversible to exactly 1.0. The
+     camera module is imported directly in-page — the module map is
+     per-origin, so it is the SAME instance the game drives, and its
+     exported helpers become measurement instruments for the assertions. */
+  const zoomState = () => sys.evaluate(async () => {
+    const C = await import('/src/05-camera.js');
+    return { scale: C.camera.scale, pan: { x: C.camera.pan.x, y: C.camera.pan.y }, underCursor: C.screenToWorld(640, 360) };
+  });
+  const z0 = await zoomState();
+  await sys.mouse.move(640, 360);
+  await sys.mouse.wheel(0, -120);              // one notch in
+  await sleep(150);
+  const zIn = await zoomState();
+  zIn.scale > z0.scale * 1.08 ? ok('SYSTEM wheel zooms in at the cursor', `${z0.scale.toFixed(2)} → ${zIn.scale.toFixed(2)}`) : bad('wheel did nothing in SYSTEM', JSON.stringify(zIn));
+  const anchDrift = Math.hypot(z0.underCursor.x - zIn.underCursor.x, z0.underCursor.y - zIn.underCursor.y);
+  anchDrift < 1e-6 ? ok('zoom keeps the world point under the cursor fixed', `drift ${anchDrift.toExponential(1)} m`)
+    : bad('zoom anchor slipped', `cursor world-point moved ${anchDrift.toFixed(3)} m`);
+  await sys.mouse.wheel(0, 120);               // and back out
+  await sleep(150);
+  const zOut = await zoomState();
+  Math.abs(zOut.scale - 1) < 1e-6 ? ok('a matching notch out returns scale to exactly 1.0', String(zOut.scale)) : bad('zoom not reversible', String(zOut.scale));
+
+  // middle-drag pans the world the way a grabbed map moves
+  const p0 = await zoomState();
+  await sys.mouse.move(640, 360);
+  await sys.mouse.down({ button: 'middle' });
+  await sys.mouse.move(520, 310, { steps: 5 });
+  await sys.mouse.up({ button: 'middle' });
+  await sleep(150);
+  const p1 = await zoomState();
+  (p1.pan.x > p0.pan.x + 100 && p1.pan.y > p0.pan.y + 40)
+    ? ok('middle-drag pans: grab west, view moves west (pan += Δ)', `(${p0.pan.x.toFixed(0)},${p0.pan.y.toFixed(0)}) → (${p1.pan.x.toFixed(0)},${p1.pan.y.toFixed(0)})`)
+    : bad('middle-drag pan wrong direction or no-op', JSON.stringify([p0.pan, p1.pan]));
+
+  // edge pan: park the cursor in the left band, the world glides
+  const e0 = await zoomState();
+  await sys.mouse.move(2, 360);
+  await sleep(400);
+  const e1 = await zoomState();
+  e1.pan.x < e0.pan.x - 50 ? ok('cursor at the left edge glides the view west', `pan.x ${e0.pan.x.toFixed(0)} → ${e1.pan.x.toFixed(0)}`) : bad('edge pan dead', JSON.stringify([e0.pan, e1.pan]));
+
+  // PAUSE gates all of it
+  await sys.keyboard.press('KeyP');
+  await sleep(200);
+  const g0 = await zoomState();
+  await sys.mouse.wheel(0, -240);
+  await sleep(200);
+  const g1 = await zoomState();
+  g0.scale === g1.scale ? ok('PAUSED SYSTEM ignores the wheel', 'scale=' + g1.scale.toFixed(3)) : bad('camera live while paused', JSON.stringify([g0.scale, g1.scale]));
+  await sys.keyboard.press('KeyP');
+
+  const sysClean = sysProblems.filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p));
+  sysClean.length === 0 ? ok('SYSTEM session throws no console errors', sysProblems.length ? `${sysProblems.length} autoplay-only notice(s) ignored` : 'clean console') : bad('SYSTEM console problems', sysClean.slice(0, 4).join(' | '));
+  await sys.screenshot({ path: path.join(SHOTS, 'c1-system-play.png') });
+  await sys.close();
+
   console.log(`\n\x1b[1m${fail === 0 ? '\x1b[32m' : '\x1b[31m'}${pass} passed, ${fail} failed\x1b[0m  \x1b[90m(screenshots in previews/)\x1b[0m\n`);
   await browser.close();
   server.close();

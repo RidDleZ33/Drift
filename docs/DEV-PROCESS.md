@@ -21,7 +21,8 @@ doesn't. So **the repo is the source of truth, always.** Memory systems
 **Opening ritual** (before any edit):
 1. `git log --oneline -5 && git status --short` — confirm you're where STATUS.md claims.
 2. Read `docs/STATUS.md`. If told "start the next phase," its NEXT-PROMPT is the job.
-3. Run `node dev/imports.js && node dev/physics-test.js` — expected 18/18, 56/56.
+3. Run `node dev/imports.js && node dev/physics-test.js` — expected greens
+   are in STATUS.md's last-green section (19/19, 56/56 since 0b).
    Mismatch = stale assumption or broken tree. Stop and report; don't "fix" blindly.
 4. `node dev/browser-test.js` before declaring anything done.
 
@@ -89,7 +90,7 @@ Rules, in order:
    browser), docs/STATUS.md updated (checkbox, deviations, NEXT-PROMPT), one
    clean commit, pushed. Full contract: docs/DEV-PROCESS.md.
 4. Delivery: static http(s) + ES modules, no bundler (docs/DRIFT-ARCHITECTURE
-   §1.1–1.2). The engine is src/ — 9 band-mapped modules; new code goes in
+   §1.1–1.2). The engine is src/ — 10 band-mapped modules; new code goes in
    the module for its band (STATUS.md names the file). Physics constants are
    real SI in CFG (src/cfg.js). New claims need a measurement.
 5. No scope creep: discoveries go to STATUS.md open threads, not into the diff.

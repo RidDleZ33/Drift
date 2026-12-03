@@ -128,9 +128,9 @@ const KEYWORDS = new Set(('strict break case catch class const continue debugger
 
 /* =============================================================== 1. layout */
 head('1. module graph layout');
-const EXPECTED = ['audio.js', 'bodies.js', 'cfg.js', 'main.js', 'solver.js', 'state.js', 'step.js', 'view.js', 'world.js'];
+const EXPECTED = ['05-camera.js', 'audio.js', 'bodies.js', 'cfg.js', 'main.js', 'solver.js', 'state.js', 'step.js', 'view.js', 'world.js'];
 EXPECTED.join() === FILES.join()
-  ? ok('9 modules on disk, named per ARCH §5', FILES.join(' '))
+  ? ok(FILES.length + ' modules on disk, named per ARCH §5 (+ band 05 camera)', FILES.join(' '))
   : bad('unexpected file set', 'found: ' + FILES.join(' '));
 const tags = [...mods.values()].map(m => m.file.replace('.js', '') + ':' + (m.bands.map(b => String(b.num).padStart(2, '0')).join('+') || '??'));
 const untagged = [...mods.values()].filter(m => !m.bands.length);
@@ -171,6 +171,15 @@ stale.length ? ok('ratchet carries ' + stale.length + ' edge(s) no longer presen
   ok('ratchet exactly matches the graph', 'no stale allowances');
 edges.filter(e => e.from === e.to).length ? bad('self-import') : ok('no self-imports');
 mods.get('cfg.js').imports.length === 0 ? ok('cfg.js imports nothing (band 0 root)', 'the DAG has a source') : bad('cfg.js must import nothing');
+/* 0b: the camera is band 05 — cfg is the ONLY module below it, so by the
+   band rule it can import nothing else; assert it explicitly so a future
+   gravity/rails module can never sneak a dependency into the view.    */
+const cam = mods.get('05-camera.js');
+const camBad = cam ? cam.imports.filter(i => path.basename(i.from) !== 'cfg.js') : ['missing'];
+const camTag = cam && cam.bands.some(b => b.num === 5);
+(!camTag && camBad.length === 1 && camBad[0] === 'missing') ? bad('05-camera.js missing') :
+  camTag && !camBad.length ? ok('05-camera.js: band 05, imports only cfg.js', 'render-path transform; sim bands 10–60 must never import it') :
+    bad('05-camera.js must import ONLY cfg.js', cam ? 'found: ' + cam.imports.map(i => i.from).join(' ') : '');
 const importMain = [...mods.values()].filter(m => m.file !== 'main.js' && m.imports.some(i => i.from.endsWith('main.js')));
 importMain.length ? bad('something imports main.js — boot must stay the entry point', importMain.map(m => m.file).join(' ')) :
   ok('main.js is the leaf entry point', 'owns boot + window.__drift; nothing imports it');
@@ -255,7 +264,10 @@ const main = mods.get('main.js');
 const need = ['CFG', 'W', 'game', 'world', 'step', 'Rock', 'Ship', 'Bullet', 'fracture', 'resetWorld', 'startRun', 'toTitle',
   'contacts', 'contactCount', 'testPair', 'solveContact', 'onImpact', 'frame', 'render', '__drift', 'reseed', 'SEED_PIN',
   'particles', 'sparks', 'rings', 'sfx', 'stars', 'Body', 'keys', 'TOUCH', 'broadphase', 'drawHUD', 'resize', 'PAL', 'spawnField',
-  'projectPositions', 'noteImpact'];
+  'projectPositions', 'noteImpact',
+  /* 0b: camera state is harness-visible — the browser suite asserts SYSTEM
+     input moves it and ARENA pins it (the band-05 contract).           */
+  'camera', 'updateCameraInput'];
 const missing = need.filter(n => !main.exports.has(n));
 missing.length ? bad('main.js does not export harness names: ' + missing.join(' ')) :
   ok('main.js exports the full harness surface (' + need.length + ' names)', 'stub.js reads internals from exports, no bare-name epilogue');

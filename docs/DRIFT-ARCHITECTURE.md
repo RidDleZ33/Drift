@@ -188,14 +188,16 @@ The file map, as shipped:
 
 ```
 src/cfg.js          band 00-02          ← no imports (support + CFG + viewport)
+src/05-camera.js    band 05             ← imports cfg ONLY; render-path transform (0b)
 src/bodies.js       band 10-14          ← imports cfg
 src/solver.js       band 20             ← imports cfg, bodies; declared up-band: world, state, audio
 src/world.js        band 30             ← no imports (bare body registry)
-src/state.js        band 40-50          ← imports cfg, bodies, world; declared up-band: audio
+src/state.js        band 40-50          ← imports cfg, bodies, world, camera; declared up-band: audio
 src/step.js         band 60             ← + gravity/rails/warp will get their own files
-src/view.js         band 70-71          ← imports cfg (the viewport), bodies, world, state
+src/view.js         band 70-71          ← imports cfg (CFG/helpers only), bodies, world, state, camera;
+                                          takes {canvas,ctx,W} as a vp struct — no DOM symbols (0b, §8.2)
 src/audio.js        band 80             ← imports cfg, state (down-band: game.muted)
-src/main.js         band 90-91          ← boot; owns window.__drift; nothing imports it
+src/main.js         band 90-91          ← boot; owns window.__drift + the vp struct; nothing imports it
 ```
 
 The cut was mechanical, as promised: three suites green on the first full
@@ -270,10 +272,12 @@ never by accident, and never let production code read it.
 
 1. `regions.js` treats regex literals as a known blind spot; no top-level
    declaration lives inside one today, so it is documented rather than handled.
-2. The `render → viewport` edge survives the split as symbol imports
-   (`ctx`/`W` per name in `view.js`). Still worth folding into draw
-   signatures with Phase 0b's camera — it rewrites those call sites anyway.
-   (0-S deliberately kept the cut out of the rename commit: scope discipline.)
+2. ~~The `render → viewport` edge survives the split as symbol imports~~
+   — **cut in 0b**: `view.js` takes a `vp = {canvas, ctx, W}` struct through
+   every entry point (`resize/render/drawHUD`), assembled by `main.js`;
+   the band-05 camera supplies `dpr · scale · pan` in one composed CTM.
+   The render band now holds zero DOM bindings (enforced: `imports.js` §3
+   foreign-binding scan sees no `canvas`/`ctx`/`W` symbol reads in view.js).
 3. Done with 0-S: the `file://` URL became an ephemeral static server inside
    `browser-test.js`, and `stub.js`'s eval became globals + sync `require()`
    of the ESM entry. It cost less than the half-day budget because the

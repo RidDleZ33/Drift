@@ -2,9 +2,10 @@
    thumb overlay), and the run lifecycle. shake/flash/timeAcc live ON the
    game object: solver/step/view write them, and writes to another module's
    imported `let` are illegal under ESM, properties are not. */
-import { TAU, W, rnd, wrapDelta, canvas } from './cfg.js';
+import { TAU, W, CFG, rnd, wrapDelta, canvas, HASH_PARAMS } from './cfg.js';
 import { Rock, Ship, PAL, particles, rings, sparks, puff, ring, chunk } from './bodies.js';
 import { world } from './world.js';
+import { update as cameraUpdate, reset as cameraReset, zoomAt } from './05-camera.js';
 import { sfx } from './audio.js';
 /* @region 40:state — game object — the TITLE/READY/PLAY/PAUSE/OVER machine */
 /* ==========================================================================
@@ -12,6 +13,7 @@ import { sfx } from './audio.js';
    ========================================================================== */
 const game = {
   state: 'TITLE',        // TITLE | READY | PLAY | PAUSE | OVER
+  mode: 'ARENA',         // ARENA | SYSTEM — boot applies #mode from HASH_PARAMS
   t: 0, field: 1, score: 0, kills: 0,
   topSpeed: 0, ready: 0, banner: 0, bannerText: '',
   muted: false, telemetry: true, sandbox: false,
@@ -51,6 +53,64 @@ addEventListener('keyup', e => {
      holding that same key, so the two input paths can never deadlock a key. */
   if (k) { TOUCH.held[k] = 0; keys[k] = false; paintPads(); }
 });
+
+/* --------------------------------------------- camera input (SYSTEM mode)
+   Free look lives or dies by `game.mode`: every handler below is gated on
+   SYSTEM, and ARENA re-asserts the identity transform every frame
+   (updateCameraInput → camera.reset). The camera is band 05: writes here
+   are render-path only — nothing in 10–60 reads it, so the replay hashes
+   cannot move. Mouse-only by design; touch free-look is an open thread.  */
+const ptr = { x: -1, y: -1, inside: false, havePos: false, middle: false, dragX: 0, dragY: 0 };
+function cameraInputActive() {
+  return game.mode === 'SYSTEM' &&
+    (game.state === 'PLAY' || game.state === 'READY' || game.state === 'TITLE');
+}
+/* Mounted as a function, not at brace depth 0: the foreign-binding scan
+   (imports.js §3) forbids touching `canvas` outside a body — the same
+   reason the thumb overlay lives inside initTouch().                   */
+function mountCameraInput() {
+  canvas.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;            // thumbs steer; they don't pan
+    /* Middle-drag delta, computed from the last position rather than
+       e.movementX — the latter is engine-inconsistent, and the drag must
+       read identically in Chrome and Firefox.                          */
+    if (ptr.havePos && ptr.middle && cameraInputActive()) {
+      ptr.dragX += e.clientX - ptr.x;
+      ptr.dragY += e.clientY - ptr.y;
+    }
+    ptr.x = e.clientX; ptr.y = e.clientY; ptr.inside = true; ptr.havePos = true;
+  });
+  canvas.addEventListener('pointerleave', () => { ptr.inside = false; ptr.havePos = false; ptr.middle = false; });
+  /* Non-passive: over the canvas the wheel belongs to the camera, and the
+     page must not rubber-band-scroll behind it. */
+  canvas.addEventListener('wheel', e => {
+    if (!cameraInputActive()) return;
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, Math.pow(CFG.ZOOM_STEP, e.deltaY > 0 ? -1 : 1));
+  }, { passive: false });
+  /* Middle-button capture, released at window level like the thumb pads —
+     the routing lesson that kept the throttle from sticking (42:touch). */
+  addEventListener('pointerdown', e => {
+    if (e.button === 1 && e.target === canvas && cameraInputActive()) {
+      ptr.middle = true; ptr.dragX = 0; ptr.dragY = 0;
+      e.preventDefault();                             // no autoscroll paste-buffer dance
+    }
+  });
+  addEventListener('pointerup', e => { if (e.button === 1) ptr.middle = false; });
+}
+mountCameraInput();
+
+/* Per-frame camera maintenance, called from the loop (band 90). ARENA:
+   re-pin identity every frame — free camera in the classic mode is a bug,
+   not a feature, and a re-pin makes mid-session mode flips exact.
+   SYSTEM: the view persists across PAUSE/OVER (a pause must not teleport
+   the look-at point); only PLAY/READY/TITLE accept pan/zoom writes.    */
+function updateCameraInput(dt) {
+  if (game.mode !== 'SYSTEM') { cameraReset(); return; }
+  if (!cameraInputActive()) return;
+  cameraUpdate(dt, ptr);
+  if (ptr.middle) { ptr.dragX = 0; ptr.dragY = 0; }      // consume this frame's drag
+}
 
 /* --------------------------------------------------------------- panels (DOM) */
 const panels = { title: document.getElementById('title'), stats: document.getElementById('stats') };
@@ -216,7 +276,9 @@ function initTouch() {
      the phone layout on a desktop viewport.                                */
   const coarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
     || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
-  const forced = (location.hash || '').replace(/^#/, '').split(',').includes('touch')
+  /* Tokens shed literal '#' the same way the band-00 hash parser does —
+     in `#seed=1,#touch` the second '#' is inside the fragment.        */
+  const forced = (location.hash || '').replace(/^#/, '').split(',').map(t => t.replace(/^#+/, '')).includes('touch')
     || (location.search || '').includes('touch');
   if (coarse || forced) mountTouch();
 }
@@ -349,5 +411,5 @@ function nextField() {
 }
 
 export { game, keys, KEYMAP, TOUCH, pressKey, releaseAllKeys, paintPads, showPanel, showBanner,
-  pauseToggle, restartRun, toggleMute, initTouch, mountTouch, syncTouchUI,
+  pauseToggle, restartRun, toggleMute, initTouch, mountTouch, syncTouchUI, updateCameraInput,
   spawnField, resetWorld, startRun, toTitle, killShip, fillStats, nextField };

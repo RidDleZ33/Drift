@@ -14,14 +14,29 @@
    ========================================================================== */
 'use strict';
 
-import { CFG, W, SEED_PIN, reseed, getSeed } from './cfg.js';
+import { CFG, W, canvas, ctx, SEED_PIN, HASH_PARAMS, reseed, getSeed } from './cfg.js';
 import { Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings } from './bodies.js';
 import { world, broadphase } from './world.js';
 import { contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture } from './solver.js';
-import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, syncTouchUI } from './state.js';
+import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput } from './state.js';
+import { camera, reset as cameraReset } from './05-camera.js';
 import { step } from './step.js';
-import { resize, stars, render, drawHUD } from './view.js';
+import { resize as resizeVp, stars, render as viewRender, drawHUD as viewDrawHUD } from './view.js';
 import { sfx } from './audio.js';
+
+/* The viewport struct (ARCH §8.2): the render band takes {canvas, ctx, W}
+   as an argument instead of importing the symbols, so view.js holds zero
+   DOM bindings. Assembling it here is legal at brace depth 0 by the §2
+   proof — nothing imports main.js, so this is the entry module and ESM
+   guarantees every dependency evaluated before this line runs.         */
+const vp = { canvas, ctx, W };
+/* Harness-stable wrappers: the band-70 entries take vp first, but the
+   ARCH §6 surface (stub.js, physics-test §12) calls render(now) /
+   resize() / drawHUD(now) — main.js is the adapter that keeps that
+   contract while the internals thread the struct through.              */
+const render = now => viewRender(vp, now);
+const resize = () => resizeVp(vp);
+const drawHUD = now => viewDrawHUD(vp, now);
 
 /* @region 90:loop — frame(now) — variable frame, fixed physics accumulator */
 /* ==========================================================================
@@ -55,6 +70,7 @@ function frame(now) {
   }
   if (game.state === 'PAUSE') { game.shake *= Math.exp(-6 * dt); game.flash = Math.max(0, game.flash - dt * 2); }
 
+  updateCameraInput(dt);
   syncTouchUI();
   render(now);
   requestAnimationFrame(frame);
@@ -64,6 +80,11 @@ function frame(now) {
 /* ---------------------------------------------------------------- bootstrapping */
 addEventListener('resize', resize);
 resize();
+/* Mode selection (0b): the comma-list hash (`#seed=N,#mode=system,#touch`)
+   is parsed in band 00; boot is where it becomes game state. Anything
+   unrecognised — or absent — stays ARENA, the zero-change default.     */
+if (HASH_PARAMS.mode === 'SYSTEM') game.mode = 'SYSTEM';
+cameraReset();                                              // identity; ARENA re-pins it per frame
 game.field = 1;
 resetWorld();
 world.ship.invuln = 1e9;      // attract-mode ship is a camera, not a target
@@ -90,6 +111,8 @@ const __drift = {
     paintPads();
   },
   touch: TOUCH, keys, pressKey, pauseToggle, restartRun, toggleMute,
+  get mode() { return game.mode; },
+  camera,                                   // band 05: the harness asserts on its state
   get contactCount() { return contactCount(); },
   reseed, seedPin: SEED_PIN, get seed() { return getSeed(); },
 };
@@ -100,11 +123,12 @@ requestAnimationFrame(frame);
 /* The harness contract (ARCH §6): dev/stub.js and the probes read internals
    from these exports instead of the old bare-name epilogue. */
 export {
-  CFG, W, SEED_PIN, reseed, getSeed,
+  CFG, W, canvas, ctx, vp, SEED_PIN, HASH_PARAMS, reseed, getSeed,
   Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings,
   world, broadphase, contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture,
   game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute,
-  resetWorld, startRun, toTitle, spawnField, syncTouchUI,
+  resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput, camera,
+  cameraReset,
   step, resize, stars, render, drawHUD, sfx,
   frame, __drift,
 };

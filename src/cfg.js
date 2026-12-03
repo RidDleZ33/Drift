@@ -15,15 +15,37 @@ const lerp = (a, b, t) => a + (b - a) * t;
    parse lives here, not in 91:boot, because boot's resetWorld() consumes
    randomness before the boot band runs — a later parse would seed the world
    after the dice were already rolled.                                       */
-const SEED_PIN = (() => {
+/* Comma-list hash parameters (`#seed=N,#mode=system,#touch`) share one
+   parser so flags coexist instead of clobbering each other. HASH_PARSERS
+   maps key→textual-parser and stays semantics-free (band 00 has no game
+   knowledge): `seed` becomes a uint, `mode` an uppercased string — what
+   they MEAN is decided downstream (boot applies them; state.js defaults
+   mode to ARENA). `fast` stays exact-match on the whole hash, verbatim
+   from pre-0b. The parse lives here, not in 91:boot, because boot's
+   resetWorld() consumes randomness before the boot band runs — a later
+   parse would seed the world after the dice were already rolled.     */
+const HASH_PARSERS = {
+  seed: t => { const n = parseInt(t.slice(5), 10); return Number.isFinite(n) ? n >>> 0 : undefined; },
+  mode: t => { const v = t.slice(5).toUpperCase(); return v || undefined; },
+};
+const HASH_PARAMS = (() => {
   const h = (typeof location === 'object' && location && location.hash || '').replace(/^#/, '');
-  for (const t of h.split(',')) {
-    if (!t.startsWith('seed=')) continue;
-    const n = parseInt(t.slice(5), 10);
-    if (Number.isFinite(n)) return n >>> 0;
+  const out = Object.create(null);
+  /* Tokens are normalized: in `#seed=1,#mode=system` the second '#' is a
+     LITERAL character inside the fragment (only the first '#' separates
+     it), so every token must shed leading '#' before matching. Measured
+     in-browser when the 0b suite caught it.                             */
+  for (let t of h.split(',')) {
+    t = t.replace(/^#+/, '');
+    for (const key in HASH_PARSERS) {
+      if (!t.startsWith(key + '=')) continue;
+      const v = HASH_PARSERS[key](t);
+      if (v !== undefined) out[key] = v;
+    }
   }
-  return null;
+  return out;
 })();
+const SEED_PIN = HASH_PARAMS.seed !== undefined ? HASH_PARAMS.seed : null;
 let SEED = SEED_PIN !== null ? SEED_PIN : Math.floor(Math.random() * 0x100000000);
 function reseed(s) { SEED = s >>> 0; }
 function mulberry32() {
@@ -80,6 +102,14 @@ const CFG = {
   BULLET_CD_R: 0.05,
   ROCK_CD: 0.15,
   BODY_CAP: 130,
+
+  /* SYSTEM-mode camera (band 05). Render-path only — the sim never reads
+     these, so replay hashes are camera-independent by construction.       */
+  ZOOM_MIN: 0.05,         // 1/20 — the whole system (Phase 1 scale)
+  ZOOM_MAX: 8,            // 8 px per metre at the muzzle
+  ZOOM_STEP: 1.15,        // per wheel notch
+  EDGE_PX: 28,            // screen edge band that pans (CSS px)
+  EDGE_SPEED: 1600,       // px/s at the very edge, screen-space
 };
 
 /* @region 02:viewport — W + canvas/ctx binding, torus wrap geometry */
@@ -114,6 +144,6 @@ function getSeed() { return SEED; }
 
 export {
   TAU, clamp, lerp, fmt, mag, pick, wrapPI,
-  SEED_PIN, mulberry32, reseed, rnd, rndi, getSeed,
+  HASH_PARAMS, SEED_PIN, mulberry32, reseed, rnd, rndi, getSeed,
   CFG, W, canvas, ctx, wrapDelta, wrapPoint, wrapPointSoft, wrapX, wrapY,
 };

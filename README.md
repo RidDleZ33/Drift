@@ -69,7 +69,9 @@ Add `#touch` to the URL to force the overlay on a desktop browser.
 ```
 index.html        shell, HUD panels, touch overlay, styles
 game.js           everything: bodies, solver, render, audio, keyboard + touch input
-docs/             design spec, physics plan, architecture & module plan
+docs/             design spec, physics plan, architecture, system format,
+                  STATUS.md (what's next — read first), DEV-PROCESS.md (how
+                  multi-session work is run)
 dev/              test harnesses (see below)
 previews/         screenshots written by the browser test
 ```

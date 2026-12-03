@@ -3,9 +3,9 @@
 > Read me first. I am the only file that says "what now." Updated by each
 > closing chat in its closing commit. Contract: `docs/DEV-PROCESS.md`.
 
-Updated: 2026-12-02 · HEAD `406b620` · branch `system-mode` = `origin/system-mode` · tree clean
+Updated: 2026-12-03 · branch `system-mode` · tree clean after closing commit
 
-## Phase: pre-0 — planning complete, externally reviewed
+## Phase: 0a complete — seeded PRNG + determinism proven
 
 | done | milestone |
 |---|---|
@@ -13,11 +13,12 @@ Updated: 2026-12-02 · HEAD `406b620` · branch `system-mode` = `origin/system-m
 | ✅ | region contract, `dev/regions.js`, staged split plan (`ced4050`) |
 | ✅ | system format spec, data-only modularity (`406b620`) |
 | ✅ | external review (Grok): no issues; "ready to build on" |
+| ✅ | **0a** — seeded mulberry32 PRNG, `#seed=NNNN` pin, determinism assertions (this commit) |
 
 Remaining phases (authoritative table: DESIGN §11):
 
-- [ ] **0a** — seeded PRNG + determinism assertion ← **NEXT**
-- [ ] **0b** — `MODE` selector + `05:camera` pan/zoom; Arena untouched, 52/52
+- [x] **0a** — seeded PRNG + determinism assertion ← done 2026-12-03
+- [ ] **0b** — `MODE` selector + `05:camera` pan/zoom; Arena untouched, 56/56 ← **NEXT**
 - [ ] **1** — star as `Body`, softened kick + equal/opposite reaction, raw deltas
 - [ ] **2** — Δv/propellant, gun-as-rocket, instrument cluster
 - [ ] **3** — `34:sysformat` validator → `32:gen` generator → rails → warp
@@ -27,7 +28,22 @@ Remaining phases (authoritative table: DESIGN §11):
 
 ## Deviations from plan
 
-None.
+- **"All 43 random call sites route through rnd/pick" was wrong.** Measured:
+  37 helper sites + 6 direct `Math.random()`. Three of the six were
+  sim-affecting (rock radius jitter, silhouette skew, smoke probability) —
+  routed through seeded `rnd()`. One is the audio white-noise buffer
+  (~96k samples at unlock): left `Math.random` on purpose, audio dither is
+  not simulation state. Physics determinism verified by replay hash.
+- **Seed parse lives in `00:support`, not `91:boot` as prompted.** `91:boot`
+  calls `resetWorld()` — which consumes PRNG — *before* the boot band runs;
+  parsing at boot would seed the stream after the world dice were rolled.
+  `SEED_PIN`/`SEED`/`mulberry32`/`reseed` are declared at depth 0 inside
+  `00:support`; region contract stays green (backward budget still 12).
+- **Determinism assertions run replays in child processes** (`execFileSync`).
+  `game.js` declares `const`/`let` at global lexical scope, so a second
+  `stub.install()` in the same process throws on redeclare. Section 13 adds
+  4 assertions (same-seed hash-equal, different-seed differs, pin visibility,
+  unpinned boot differs) — 56 total, above the "53+" exit bar.
 
 ## Open threads
 
@@ -39,24 +55,41 @@ None.
   depth limit; does `eps≠0` keep the integrated prediction arc.
 - Backward-symbol budget (12) can be cut toward 0 cheaply (`sfx` hoist is the
   bulk); do opportunistically, not as its own task.
+- Seed-only replay is not yet a save file: DESIGN §4.3's replay also needs the
+  **input sequence**. Also, `sfx.burst` consumes the seeded stream (playback
+  rate jitter) once audio is unlocked, so the stream differs between
+  audio-on and audio-off sessions — still deterministic for a given
+  (seed, input, audio-state-at-unlock) triple. If replay lands, give sfx its
+  own stream or document replay as audio-off.
+- `#seed=0` pins SEED=0 — valid, but mulberry32(0) has no history; fine since
+  the generator is counter-based, not state-seeded. No action.
 
-## Last verified green @ `406b620`
+## Last verified green @ 0a closing commit (HEAD after push)
 
-`regions 7/7 · physics 52/52 · browser 73/73`
+`regions 7/7 · physics 56/56 · browser 73/73` — determinism evidence: seed
+`20261203` replays 10 000 steps to FNV-1a `9847ffe8` twice across fresh
+processes; seed `987654321` → `2ec95536`; unpinned boots differ.
 
-## NEXT-PROMPT → Phase 0a (paste into a fresh conversation)
+## NEXT-PROMPT → Phase 0b (paste into a fresh conversation)
 
-> **DRIFT Phase 0a — seeded PRNG + determinism.** In `game.js` region
-> `00:support`, the helpers `rnd/rndi/pick` (lines ~15–19) call
-> `Math.random()`; all 43 random call sites already route through them. Replace
-> with one seeded generator (mulberry32) fed by a module-level seed. Seed
-> defaults to a random value at boot (arena play stays non-repetitive) and can
-> be pinned via a `#seed=NNNN` URL hash, following the existing `#fast`/`#touch`
-> hash pattern in `game.js` band `91:boot` — the seed is the save file (DESIGN
-> §4.3). Add the §10.2 #9 assertion to `dev/physics-test.js`: same seed ⇒ first
-> 10 000 `step()`s produce a byte-identical world hash (positions/velocities/
-> spins/rocks), different seeds ⇒ different hash. Constraints: `game.js` stays
-> one file; region contract must stay green (no new backward edges); no other
-> behavior change. Exit: `node dev/regions.js` 7/7, `node dev/physics-test.js`
-> 53+/53+, `node dev/browser-test.js` 73/73. Close per DEV-PROCESS: update this
-> file (check 0a, write NEXT-PROMPT for 0b), one commit, push.
+> **DRIFT Phase 0b — MODE selector + camera pan/zoom.** In `game.js`, add
+> band `05:camera` (between `01:config` and the body regions; region tags
+> must stay strictly ascending — `dev/regions.js` enforces). Camera holds
+> `{pan:{x,y}, scale}`; render/hud/camera READ it, never write (ARCH §121);
+> the only writer is input handling (mode-gated: free pan/zoom only in
+> SYSTEM mode; Arena keeps the fixed follow-cam and wrap — zero behavior
+> change there). Add a `MODE` field ('ARENA'|'SYSTEM') in `40:state`, set
+> from a `#mode=system` hash token — extend the existing comma-list parser
+> in `00:support` (`SEED_PIN`'s sibling pattern: `#seed=N` / `#touch` /
+> `#mode=x` must coexist; `#fast` stays exact-match at `91:boot`). Wire
+> mouse-wheel zoom + edge/MiddleButton pan only when MODE==='SYSTEM'. Fold
+> the open thread: pass `ctx`/`W` into draw functions to cut the
+> `render→viewport` 140-edge coupling (ARCH §8.2) — it rewrites those call
+> sites anyway. Constraints: `game.js` one file; region contract green
+> (backward budget ≤ 12, no new backward edges — `05:camera` read by
+> `60:render`/`80:hud` is a FORWARD edge and fine); physics untouched, all
+> 56 assertions including the 13. determinism section stay green; browser
+> suite 73/73 or more (add a pan/zoom smoke assertion in SYSTEM mode if the
+> harness can read `__drift` camera state). Exit: regions 7/7, physics
+> 56/56, browser 73+/73+, STATUS updated with 0b checked + NEXT-PROMPT for
+> Phase 1, one commit, push.

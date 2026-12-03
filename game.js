@@ -12,11 +12,36 @@
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
-const rnd = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
+/* Seeded PRNG — mulberry32. All simulation randomness flows through here, so
+   a pinned seed replays a run step-for-step: the seed IS the save file
+   (DESIGN §4.3, §10.2 #9). Unpinned boots draw one fresh seed so arena play
+   never repeats; `#seed=NNNN` pins it (comma-combinable with #touch). The
+   parse lives here, not in 91:boot, because boot's resetWorld() consumes
+   randomness before the boot band runs — a later parse would seed the world
+   after the dice were already rolled.                                       */
+const SEED_PIN = (() => {
+  const h = (typeof location === 'object' && location && location.hash || '').replace(/^#/, '');
+  for (const t of h.split(',')) {
+    if (!t.startsWith('seed=')) continue;
+    const n = parseInt(t.slice(5), 10);
+    if (Number.isFinite(n)) return n >>> 0;
+  }
+  return null;
+})();
+let SEED = SEED_PIN !== null ? SEED_PIN : Math.floor(Math.random() * 0x100000000);
+function reseed(s) { SEED = s >>> 0; }
+function mulberry32() {
+  SEED = (SEED + 0x6d2b79f5) >>> 0;
+  let t = SEED;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const rnd = (a = 1, b) => (b === undefined ? mulberry32() * a : a + mulberry32() * (b - a));
 const rndi = (a, b) => Math.floor(rnd(a, b + 1));
 const mag = v => Math.sqrt(v.x * v.x + v.y * v.y);
 const wrapPI = a => { a = (a + Math.PI) % TAU; return a < 0 ? a + Math.PI : a - Math.PI; };
-const pick = a => a[Math.floor(Math.random() * a.length)];
+const pick = a => a[Math.floor(mulberry32() * a.length)];
 const UNITS = [[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, '']];
 function fmt(n) {
   const s = n < 0 ? '-' : '', a = Math.abs(n);
@@ -131,7 +156,7 @@ class Rock extends Body {
     super(x, y);
     this.kind = 'rock';
     this.tier = tier;
-    this.r = TIER_R[tier] * (0.82 + Math.random() * 0.36);
+    this.r = TIER_R[tier] * (0.82 + rnd() * 0.36);   // seeded: a rock's shape is run state
     const rM = this.r * CFG.PX_PER_M;
     const m = (4 / 3) * Math.PI * CFG.DENSITY * rM * rM * rM;
     this.setMass(m);
@@ -146,7 +171,7 @@ class Rock extends Body {
     this.vx0 = []; this.vy0 = [];
     for (let i = 0; i < n; i++) {
       const ang = (i / n) * TAU;
-      const k = 1 - Math.pow(Math.random(), 1.7) * 0.34;
+      const k = 1 - Math.pow(rnd(), 1.7) * 0.34;   // seeded silhouette (skew toward small bumps)
       this.vx0.push(Math.cos(ang) * k);
       this.vy0.push(Math.sin(ang) * k);
     }
@@ -973,7 +998,7 @@ function step(dt) {
           ship.vx + Math.cos(ang) * sp2, ship.vy + Math.sin(ang) * sp2,
           rnd(0.2, 0.5), rnd(1, 2.6), i % 3 ? '#5ff2ff' : '#ffffff', true));
       }
-      if (Math.random() < 0.4) particles.push(new Particle(bx, by,
+      if (rnd() < 0.4) particles.push(new Particle(bx, by,
         ship.vx * 0.4, ship.vy * 0.4, rnd(0.6, 1.4), rnd(3, 8), '#2c4a5e', false, 'smoke'));
       sfx.thrust(0.35 + throttle * 0.4);
     } else sfx.thrust(0);
@@ -1482,6 +1507,8 @@ const sfx = {
       const len = this.ctx.sampleRate * 2;
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = buf.getChannelData(0);
+      // Math.random by design: audio dither, not simulation state. Routing
+      // ~96k samples through the seeded stream would waste it for zero replay value.
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       this.noise = buf;
       // looping engine bed
@@ -1613,6 +1640,7 @@ window.__drift = {
   },
   touch: TOUCH, keys, pressKey, pauseToggle, restartRun, toggleMute, mountTouch,
   get contactCount() { return contactN; },
+  reseed, seedPin: SEED_PIN, get seed() { return SEED; },
 };
 
 requestAnimationFrame(frame);

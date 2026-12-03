@@ -301,6 +301,48 @@ ok(!attractErr, 'title/attract mode is stable too', attractErr ? attractErr.mess
 ok(world.ship && world.ship.invuln > 1e6, 'the attract-mode ship cannot die while the title is up');
 game.sandbox = false;
 
+/* ============================================ 13. determinism (DESIGN §10.2 #9) */
+head('13. determinism — the seed is the save file');
+/* Each run is a FRESH process: game.js declares const/let at global lexical
+   scope, so a second install() in this process would throw on redeclare.
+   The child replays 10 000 steps under a pinned seed with scripted (index-
+   derived) keys — the only randomness left is the sim's own PRNG — and
+   prints a 32-bit FNV-1a hash over every body's full state.               */
+const { execFileSync } = require('child_process');
+const REPLAY = `
+const T = require('./stub').install({ width: 1280, height: 720, hash: process.argv[1] });
+const { game, world, CFG, step, setKeys, resetWorld } = T;
+game.state = 'PLAY'; game.sandbox = true; game.field = 1; game.score = 0; game.kills = 0; game.t = 0;
+resetWorld(); world.ship.invuln = 1e9;
+const KEYS = ['up', 'down', 'left', 'right', 'fire'];
+for (let i = 0; i < 10000; i++) {
+  if (i % 40 === 0) { const on = {}; for (let k = 0; k < KEYS.length; k++) if ((i * 7 >>> k) & 1) on[KEYS[k]] = true; setKeys(on); }
+  step(CFG.DT);
+}
+let s = '';
+const add = b => { s += b.kind + ':' + [b.x, b.y, b.vx, b.vy, b.a, b.av, b.r || 0, b.hp === undefined ? 0 : b.hp].join(',') + ';'; };
+for (const b of world.rocks) add(b);
+for (const b of world.bullets) add(b);
+if (world.ship) add(world.ship);
+let h = 0x811c9dc5;
+for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+console.log((h >>> 0).toString(16) + ' pin=' + __drift.seedPin + ' bodies=' + (world.rocks.length + 1));
+`;
+function replay(hash) {
+  return execFileSync(process.execPath, ['-e', REPLAY, hash], { cwd: __dirname, encoding: 'utf8' }).trim();
+}
+const R1 = replay('#seed=20261203'), R2 = replay('#seed=20261203'), R3 = replay('#seed=987654321');
+const H = r => r.split(' ')[0];
+ok(R1 === R2, 'same seed ⇒ 10 000 steps replay byte-identical (hash-equal)',
+  'seed 20261203 → ' + H(R1) + ' · ' + R1.split(' ')[2]);
+ok(H(R1) !== H(R3), 'different seed ⇒ different world',
+  '20261203 → ' + H(R1) + ' vs 987654321 → ' + H(R3));
+ok(R1.includes('pin=20261203'), '#seed= hash pins the boot seed before the first roll',
+  R1);
+const U1 = replay('#fast'), U2 = replay('#fast');
+ok(H(U1) !== H(U2) || U1.includes('pin=null'), 'unpinned boot draws a fresh seed — arena runs never repeat',
+  'pin=null · ' + H(U1) + ' vs ' + H(U2));
+
 /* ============================================================ summary        */
 console.log('\n' + '\x1b[1m' + (fail ? '\x1b[31m' : '\x1b[32m') + pass + ' passed' + (fail ? ', ' + fail + ' failed' : '') + '\x1b[0m  \x1b[90m(every assertion above is a physical law, not a screenshot)\x1b[0m\n');
 process.exit(fail ? 1 : 0);

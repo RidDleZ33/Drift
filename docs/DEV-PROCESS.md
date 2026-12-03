@@ -21,7 +21,7 @@ doesn't. So **the repo is the source of truth, always.** Memory systems
 **Opening ritual** (before any edit):
 1. `git log --oneline -5 && git status --short` — confirm you're where STATUS.md claims.
 2. Read `docs/STATUS.md`. If told "start the next phase," its NEXT-PROMPT is the job.
-3. Run `node dev/regions.js && node dev/physics-test.js` — expected 7/7, 52/52.
+3. Run `node dev/imports.js && node dev/physics-test.js` — expected 18/18, 56/56.
    Mismatch = stale assumption or broken tree. Stop and report; don't "fix" blindly.
 4. `node dev/browser-test.js` before declaring anything done.
 
@@ -55,13 +55,16 @@ doesn't hold up standalone, it's not done.
   close). Never push mid-red.
 - Multi-commit phases: push at green checkpoints only; if a chat dies, the
   ledger + last pushed green are the recovery point.
-- Evidence scripts in `docs/evidence/` patch `game.js` in place and restore
-  it; after running them `git status` must show clean — if not, restore from git.
+- Evidence scripts in `docs/evidence/` are pre-0-S artifacts: they patch the
+  single `game.js` in place and restore it. Since Phase 0-S the engine is
+  `src/`, so run one against a pre-0-S checkout (the `phase-0a-done` tag) or
+  read its recorded output in DESIGN; port one only when a new claim needs
+  it. After running them `git status` must show clean — if not, restore from git.
 
 ## Verification gates (definition of done, per phase)
 
 The phase table's "proves" column is the exit criterion. The suites are
-non-negotiable: `regions.js` (layering), `physics-test.js` (Newton),
+non-negotiable: `imports.js` (module graph — successor to `regions.js`), `physics-test.js` (Newton),
 `browser-test.js` (the real game in Chrome). A phase that can't show all
 three green in its closing commit didn't happen.
 
@@ -79,15 +82,16 @@ Rules, in order:
 1. The repo is the source of truth; chat and memory are caches. Read
    docs/STATUS.md FIRST — it is the only file that says what to do next.
 2. Before editing: git log -5 + status; confirm HEAD matches STATUS.md; run
-   the suites STATUS.md lists (currently regions/imports, physics — browser
-   before closing). Expected greens are in STATUS.md. Mismatch = stale tree:
-   stop and report, do not "fix" blindly.
-3. Done = all suites green (as listed in STATUS.md: imports/regions, physics,
+   the suites STATUS.md lists (currently imports, physics — browser before
+   closing). Expected greens are in STATUS.md. Mismatch = stale tree: stop
+   and report, do not "fix" blindly.
+3. Done = all suites green (as listed in STATUS.md: imports, physics,
    browser), docs/STATUS.md updated (checkbox, deviations, NEXT-PROMPT), one
    clean commit, pushed. Full contract: docs/DEV-PROCESS.md.
 4. Delivery: static http(s) + ES modules, no bundler (docs/DRIFT-ARCHITECTURE
-   §1.1). Until Phase 0-S cuts game.js into src/, it stays ONE file. Physics
-   constants are real SI in CFG. New claims need a measurement.
+   §1.1–1.2). The engine is src/ — 9 band-mapped modules; new code goes in
+   the module for its band (STATUS.md names the file). Physics constants are
+   real SI in CFG (src/cfg.js). New claims need a measurement.
 5. No scope creep: discoveries go to STATUS.md open threads, not into the diff.
 ```
 
@@ -97,6 +101,7 @@ Rules, in order:
   to STATUS.md → Open threads, not into the diff.
 - Delivery: ES modules over static http(s), no bundler, no transpile
   (ARCHITECTURE §1.1–1.2; the old `file://` single-file premise is dead —
-  pivot recorded 2026-12-03). `game.js` is the only engine file until Phase
-  0-S cuts it into `src/`; after 0-S, new code goes in `src/*.js`.
+  pivot recorded 2026-12-03, split landed 2026-12-03 as Phase 0-S). All
+  engine code lives in `src/*.js`; a new subsystem gets its own file in its
+  band, and `dev/imports.js` keeps the DAG honest.
 - Physics numbers stay real SI in CFG; new claims get a script or a citation.

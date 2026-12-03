@@ -4,12 +4,12 @@ Engineering-facing. This is where module layout, load-order rules and the test
 harness contract live, so `DRIFT-SYSTEM-DESIGN.md` can stay about physics and
 gameplay. Product decisions stay there; the code plan here only serves them.
 
-Status: **SUPERSEDED CONSTRAINT (2026-12-03) — the physical split is now
-unblocked and scheduled as Phase 0-S.** The `file://` premise below was
-wrong: the game will be static-hosted over http(s) like any web page, which
-removes the module prohibition entirely. This document records both the
-original measured reasoning (it explains why the regions exist) and the
-revised plan; §1–§2 stand as history, §1.1–§1.2 and §5 carry current truth.
+Status: **BUILT (2026-12-03) — Phase 0-S landed. The engine is `src/*.js`
+ES modules; `game.js` is retired; `dev/regions.js` is retired in favour of
+`dev/imports.js`.** The `file://` premise that once forbade modules is
+history (the pivot and its measurements are recorded below because they
+explain why the regions exist). §1–§2 stand as history, §1.1–§1.2, §5 and
+§6 carry current truth.
 
 ---
 
@@ -104,8 +104,10 @@ Read of that table, and the reason a split is **not overdue**:
 
 Regions are tagged in-source as `/* @region NN:id — desc */`. The number band is
 the layer; **a region may depend only on a lower band, plus its own band.**
-`dev/regions.js` enforces ascending tags, top-level TDZ, the backward budget,
-and the line budget.
+Pre-split, `dev/regions.js` enforced this inside `game.js` (ascending tags,
+top-level TDZ, backward budget). Since Phase 0-S the tags live inside the
+`src/*.js` files and `dev/imports.js` enforces the same contract across the
+module graph.
 
 ```
 band 00  support, config, viewport        pure inputs — no game knowledge
@@ -140,9 +142,11 @@ edge — that is the one placement decision that matters for the split.
 
 ## 4. Rules that keep the file splittable
 
-1. **No new backward edges.** `dev/regions.js` ratchets: `BACKWARD_BUDGET = 12`.
-   Lower it when you delete one; raise it only with a sentence in the commit
-   message saying why.
+1. **No new backward edges.** Pre-split, `dev/regions.js` ratcheted
+   `BACKWARD_BUDGET = 12`. Post-split the same ratchet is
+   `imports.js DECLARED_UPBANDED` (5 edges — the 12 symbols collapsed onto
+   their five producer modules). Lower it by hoisting; raise it only with a
+   sentence in the commit message saying why.
 2. **`step(dt)` owns the integration order.** Gravity, rails and warp each get
    their own band and expose one function; `step` calls them in order. Do not
    let a new subsystem mutate bodies from inside its own band's top level.
@@ -157,25 +161,46 @@ edge — that is the one placement decision that matters for the split.
 6. **Everything tunable stays in `CFG`.** Units stay SI. The HUD numbers are
    supposed to be checkable.
 
-## 5. The split trigger, and how the split goes
+## 5. The split, as built (Phase 0-S, 2026-12-03)
 
-`MAX_LINES = 2400` in `dev/regions.js`. Not a law — a point where the single
-file stops being a favour. When it trips, or when Phase 3's five new subsystems
-land (either first):
+The trigger (`MAX_LINES = 2400`) never tripped — the hosting pivot moved the
+split earlier, to before Phase 0b, so camera/gravity/rails land as native
+modules. The cut along the §5 map happened exactly as planned; measured
+deltas from plan, all recorded in STATUS §Deviations:
+
+- `shake`/`flash`/`timeAcc` ride the `game` object (solver/step/view write
+  them; writes to a foreign imported `let` are illegal under ESM, property
+  writes are not). `contactN` gets `resetContacts()`/`contactCount()`.
+- `wrapX`/`wrapY` moved from the solver region into `cfg.js` band 02 — the
+  imports.js top-level scan caught them as a real cross-module const read.
+- The 12 backward symbols survive as FIVE declared up-band import edges
+  (`solver→world/state/audio`, `state→audio`, `step→audio`), each a
+  function-body read — the ratchet lives in `dev/imports.js
+  DECLARED_UPBANDED` and replaces `BACKWARD_BUDGET = 12`.
+- Harness: `dev/stub.js` installs globals, then Node 22's sync `require()`
+  of `src/main.js` returns the ESM namespace — exports replace the bare-name
+  epilogue, and probes keep their one-line `install()` contract.
+- Delivery: `index.html` loads `<script type="module" src="src/main.js">`;
+  `dev/serve.js` is the zero-dep local host; `browser-test.js` runs against
+  an ephemeral static server instead of `file://`.
+
+The file map, as shipped:
 
 ```
-src/cfg.js          band 00-02          ← no imports
+src/cfg.js          band 00-02          ← no imports (support + CFG + viewport)
 src/bodies.js       band 10-14          ← imports cfg
-src/solver.js       band 20             ← imports cfg, bodies
-src/world.js        band 30
-src/state.js        band 40-50
-src/step.js         band 60             ← + gravity/rails/warp, their own files
-src/view.js         band 70-71          ← takes the viewport, imports nothing up-band
-src/audio.js        band 80
-src/main.js         band 90             ← owns window.__drift
+src/solver.js       band 20             ← imports cfg, bodies; declared up-band: world, state, audio
+src/world.js        band 30             ← no imports (bare body registry)
+src/state.js        band 40-50          ← imports cfg, bodies, world; declared up-band: audio
+src/step.js         band 60             ← + gravity/rails/warp will get their own files
+src/view.js         band 70-71          ← imports cfg (the viewport), bodies, world, state
+src/audio.js        band 80             ← imports cfg, state (down-band: game.muted)
+src/main.js         band 90-91          ← boot; owns window.__drift; nothing imports it
 ```
 
-Before cutting, delete the 12 backward symbols (§2). The cut is then mechanical.
+The cut was mechanical, as promised: three suites green on the first full
+run, and the 0a determinism hashes (`9847ffe8`/`2ec95536`) reproduce
+byte-identically through the module graph.
 
 *(History: the option table below was written under the `file://` premise.
 Decision 2026-12-03: **option B, permanently** — see §1.1/§1.2. Options A and C
@@ -198,14 +223,20 @@ camera work (0b) lands natively in `05:camera.js`.
 Any layout change must keep these three green. They are the reason "just split
 the file" is not a free move:
 
-1. `node dev/physics-test.js` — 52 assertions. Depends on `dev/stub.js` evaling
-   concatenated source and on the bare names its epilogue references. Phase 3 adds
-   `dev/system-check.js`, which reuses this machinery as the plugin contract — every
-   bundled/pasted system run through the conservation assertions
-   ([`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md) §7.1).
-2. `node dev/browser-test.js` — 73 assertions in Chromium. Depends on
-   `file://index.html` loading the game with one script tag.
-3. `node dev/regions.js` — the region contract itself.
+1. `node dev/physics-test.js` — 56 assertions (52 laws + 4 determinism).
+   Depends on `dev/stub.js` installing globals and then `require()`-ing
+   `src/main.js`; internals arrive as module exports, not bare names. The
+   determinism replays run in child processes and pin replay hashes — they
+   are the split's regression net and they caught nothing, which is the
+   result. Phase 3 adds `dev/system-check.js`, which reuses this machinery
+   as the plugin contract ([`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md)
+   §7.1).
+2. `node dev/browser-test.js` — 73 assertions in Chromium over an ephemeral
+   static server (`http://127.0.0.1:PORT`, real origin → real modules).
+3. `node dev/imports.js` — the module-graph contract (successor to
+   `regions.js`): band DAG + declared up-band ratchet, no foreign top-level
+   access, every import resolves, no free names at module scope, harness
+   surface present, zero bare specifiers, 18 assertions.
 
 The `window.__drift` surface (band 91) is the only supported way for tests to
 reach internals. It is a public API of the project; extend it deliberately,
@@ -223,13 +254,27 @@ never by accident, and never let production code read it.
 | `physics-test.js` | 52 passed, unchanged |
 | `game.js` diff | 20 insertions, all `@region` comment lines; zero behaviour change |
 
+**Phase 0-S close (2026-12-03, module graph):**
+
+| check | result |
+|---|---|
+| `imports.js` module contract | PASS 18/18 — DAG down-band except 5 declared edges |
+| foreign top-level access (TDZ/read-only) | PASS — zero brace-depth-0 cross-module touches |
+| import resolution / free names | PASS — 130 imported names resolve; zero unresolved |
+| `physics-test.js` | 56/56 — replay hashes `9847ffe8` / `2ec95536` identical to 0a |
+| `browser-test.js` over http | 73/73, clean console, both viewports |
+| `dev/serve.js` playtest | boots TITLE, seed pin `#seed=42` → `seedPin=42`, 0 errors |
+| behaviour delta | none measured — the determinism section is the proof |
+
 ## 8. Open items
 
 1. `regions.js` treats regex literals as a known blind spot; no top-level
    declaration lives inside one today, so it is documented rather than handled.
-2. The `render → viewport` edge (140) is the one worth actually cutting for
-   testability: passing `ctx`/`W` into draw functions would let the render band
-   be asserted directly instead of stubbed. Worth doing with Phase 0's camera,
-   since the camera changes every call site anyway.
-3. If option B is ever chosen, `browser-test.js`'s `file://` URL and
-   `stub.js`'s `eval` both change; budget that as a half-day, not a side effect.
+2. The `render → viewport` edge survives the split as symbol imports
+   (`ctx`/`W` per name in `view.js`). Still worth folding into draw
+   signatures with Phase 0b's camera — it rewrites those call sites anyway.
+   (0-S deliberately kept the cut out of the rename commit: scope discipline.)
+3. Done with 0-S: the `file://` URL became an ephemeral static server inside
+   `browser-test.js`, and `stub.js`'s eval became globals + sync `require()`
+   of the ESM entry. It cost less than the half-day budget because the
+   §1.1 experiments had already paid for the surprises.

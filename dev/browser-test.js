@@ -9,10 +9,28 @@
 const { chromium } = require('playwright-core');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
 
 const ROOT = path.resolve(__dirname, '..');
 const SHOTS = path.join(ROOT, 'previews');
-const URL = 'file://' + path.join(ROOT, 'index.html');
+
+/* Phase 0-S: ES modules need a real origin — file:// forbids them. A
+   minimal static server (same shape as dev/serve.js) serves the repo root
+   on an ephemeral port for the duration of the run. */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
+function startServer() {
+  return new Promise(resolve => {
+    const srv = http.createServer((req, res) => {
+      const p = decodeURIComponent((req.url || '/').split(/[?#]/)[0]);
+      let file = path.normalize(path.join(ROOT, p === '/' ? 'index.html' : p));
+      if (!file.startsWith(ROOT) || !fs.existsSync(file)) { res.writeHead(404); return res.end('404'); }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      fs.createReadStream(file).pipe(res);
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
 
 let pass = 0, fail = 0;
 const GREEN = '\x1b[32m', RED = '\x1b[31m', DIM = '\x1b[90m', OFF = '\x1b[0m';
@@ -25,8 +43,11 @@ function bad(label, detail) {
 function section(t) { console.log(`\n\x1b[1m${t}\x1b[0m`); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+let URL = '';
 (async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
+  const server = await startServer();
+  URL = 'http://127.0.0.1:' + server.address().port + '/';
   const browser = await chromium.launch({
     headless: !process.argv.includes('--headed'),
     args: ['--no-sandbox', '--use-gl=swiftshader', '--mute-audio',
@@ -62,7 +83,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       statsHidden: document.getElementById('stats').classList.contains('hidden'),
     };
   });
-  boot.hooked ? ok('game.js boots and exposes its test surface') : bad('window.__drift missing — script threw or did not run');
+  boot.hooked ? ok('the module graph boots and exposes its test surface', URL) : bad('window.__drift missing — module threw or did not run');
   boot.canvas && boot.backing[0] > 0 ? ok('canvas sized', `${boot.backing.join('x')} backing, ${boot.css.join('x')} css`) : bad('canvas has no backing store');
   boot.state === 'TITLE' ? ok('boots into TITLE / attract mode', 'state=' + boot.state) : bad('wrong boot state', 'state=' + boot.state);
   boot.titleVisible && boot.statsHidden ? ok('title panel shown, stats hidden') : bad('wrong panel visibility at title');
@@ -587,5 +608,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   console.log(`\n\x1b[1m${fail === 0 ? '\x1b[32m' : '\x1b[31m'}${pass} passed, ${fail} failed\x1b[0m  \x1b[90m(screenshots in previews/)\x1b[0m\n`);
   await browser.close();
+  server.close();
   process.exit(fail === 0 ? 0 : 1);
 })().catch(e => { console.error('\x1b[31mHARNESS FAILED:\x1b[0m', e.message); process.exit(1); });

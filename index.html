@@ -189,6 +189,8 @@
   <button class="btn hidden" id="btnMute" type="button">MUTE</button>
 </div>
 
-<script src="game.js"></script>
+<!-- ES modules over http(s) — the delivery contract (ARCHITECTURE §1.2):
+     no build step; any static host, or `node dev/serve.js` locally. -->
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

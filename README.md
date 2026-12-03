@@ -6,8 +6,7 @@ fixed 120 Hz and Newton does the acting.
 
 Play it on any static http(s) host — GitHub Pages, Netlify, or locally via
 `node dev/serve.js`. No build step, no bundler, no dependencies to install:
-plain ES modules served as-is. (Until Phase 0-S lands, the engine is still one
-`game.js`; a local `file://` double-click still works for that legacy shape.)
+plain ES modules served as-is.
 
 ## Controls
 
@@ -42,7 +41,7 @@ screen to launch, since there is no ENTER key on glass.
 
 Touch is not a second control system. Every pad writes into the same `keys`
 object `keydown`/`keyup` writes into, so the physics cannot tell a thumb from a
-key and all 52 physics assertions apply to either. Releases are routed by
+key and all 56 physics assertions apply to either. Releases are routed by
 `pointerId` at window level, so a pad that gets hidden mid-hold — you crash
 under your own thumb — still releases its key instead of leaving the throttle
 stuck open for the next run.
@@ -71,31 +70,36 @@ Add `#touch` to the URL to force the overlay on a desktop browser.
 
 ```
 index.html        shell, HUD panels, touch overlay, styles
-game.js           everything: bodies, solver, render, audio, keyboard + touch input
+src/              the engine, as 9 ES modules along the band DAG:
+                    cfg.js (00-02) · bodies.js (10-14) · solver.js (20) ·
+                    world.js (30) · state.js (40-50) · step.js (60) ·
+                    view.js (70-71) · audio.js (80) · main.js (90-91, boot)
 docs/             design spec, physics plan, architecture, system format,
                   STATUS.md (what's next — read first), DEV-PROCESS.md (how
                   multi-session work is run)
-dev/              test harnesses (see below)
+dev/              test harnesses (see below) + serve.js (static host)
 previews/         screenshots written by the browser test
 ```
 
-`game.js` is one file on purpose — `file://` forbids ES modules, and the headless
-harness evals it whole. It is tagged into 20 ordered regions (`@region NN:id`)
-and `node dev/regions.js` enforces the layering, so a future physical split
-stays mechanical rather than archaeological. The reasoning and the split trigger
-are in [`docs/DRIFT-ARCHITECTURE.md`](docs/DRIFT-ARCHITECTURE.md).
+The module boundaries are the region bands (`@region NN:id` tags survived the
+split and live inside the files): a module imports only its own band or a
+lower one, and `node dev/imports.js` enforces the graph — band direction,
+no foreign top-level access, no unresolved names, zero bare specifiers. The
+few up-band imports that carry the old backward edges are a declared, named
+set, each a call-time function-body read. Reasoning:
+[`docs/DRIFT-ARCHITECTURE.md`](docs/DRIFT-ARCHITECTURE.md).
 
 ## Tests
 
 All three run headless and exit non-zero on failure.
 
 ```bash
-node dev/physics-test.js    # 52 assertions, each one a physical law
-node dev/browser-test.js    # 73 assertions in real Chrome
-node dev/regions.js         # region layering, load-order, split budget
+node dev/imports.js         # module graph: band DAG, TDZ rules, no free names
+node dev/physics-test.js    # 56 assertions, each one a physical law (+determinism)
+node dev/browser-test.js    # 73 assertions in real Chrome over http
 ```
 
-`physics-test.js` loads `game.js` against a stubbed canvas/DOM and asserts
+`physics-test.js` loads `src/main.js` (the whole graph) against a stubbed canvas/DOM and asserts
 conservation laws directly: momentum and energy bookkeeping, no runaway spin
 (a surface may never move faster than the impact that spun it), contacts solved
 once per pair, mass-conserving fragmentation, and a 90 s random-piloting soak.
@@ -124,7 +128,7 @@ Playwright browsers live outside the repo (`~/.cache/ms-playwright`). If
 
 ## Tuning
 
-All physics constants sit in one `CFG` block at the top of `game.js`: thrust,
+All physics constants sit in one `CFG` block in `src/cfg.js`: thrust,
 torque, restitution, friction, bullet mass and muzzle speed, rock density and
 specific fracture energy. The readouts in the HUD are in real units (m/s, rad/s,
 J, kg·m/s) because the numbers are supposed to be checkable.

@@ -1,0 +1,110 @@
+/* ============================================================================
+   DRIFT // Newtonian Asteroids — main (band 90-91)
+   A rigid-body sandbox: every rock is a body with mass, inertia and momentum.
+   Physics runs on a fixed 120 Hz accumulator, semi-implicit Euler, with
+   impulse-based contact resolution (sequential impulses + Baumgarte steering).
+   No scripted movement, no "bounce off invisible box" — Newton does the acting.
+
+   This module owns boot and the window.__drift test surface. It is the only
+   entry point: index.html loads it as <script type="module">, dev/stub.js
+   imports it for headless physics. Load order: importing main pulls cfg →
+   bodies → solver → world → state → audio → step → view, each module fully
+   evaluated before the next; the deliberate cycles (solver→state→audio)
+   carry only function-body reads — ARCHITECTURE §1.1 exp 3.
+   ========================================================================== */
+'use strict';
+
+import { CFG, W, SEED_PIN, reseed, getSeed } from './cfg.js';
+import { Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings } from './bodies.js';
+import { world, broadphase } from './world.js';
+import { contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture } from './solver.js';
+import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, syncTouchUI } from './state.js';
+import { step } from './step.js';
+import { resize, stars, render, drawHUD } from './view.js';
+import { sfx } from './audio.js';
+
+/* @region 90:loop — frame(now) — variable frame, fixed physics accumulator */
+/* ==========================================================================
+   MAIN LOOP — variable frame, fixed physics
+   ========================================================================== */
+let last = performance.now();
+function frame(now) {
+  let dt = (now - last) / 1000; last = now;
+  if (dt > 0.25) dt = 0.25;
+
+  if (game.state === 'READY') {
+    game.ready -= dt;
+    if (game.ready <= 0) { game.state = 'PLAY'; game.banner = 0; }
+    // drift the field into existence while counting down
+    for (const r of world.rocks) r.integrate(dt);
+    particles.length && particles.forEach(p => p.step(dt));
+  } else if (game.state === 'PLAY') {
+    game.timeAcc += dt;
+    let guard = 0;
+    while (game.timeAcc >= CFG.DT && guard++ < 400) { step(CFG.DT); game.timeAcc -= CFG.DT; }
+  } else if (game.state === 'TITLE') {
+    // attract mode: a slow, real simulation behind the title
+    game.timeAcc += dt;
+    let guard = 0;
+    while (game.timeAcc >= CFG.DT && guard++ < 200) { step(CFG.DT); game.timeAcc -= CFG.DT; }
+    if (world.ship) { world.ship.invuln = 99; }
+  }
+  if (game.state === 'OVER') {
+    game.timeAcc += dt;
+    while (game.timeAcc >= CFG.DT) { step(CFG.DT); game.timeAcc -= CFG.DT; }
+  }
+  if (game.state === 'PAUSE') { game.shake *= Math.exp(-6 * dt); game.flash = Math.max(0, game.flash - dt * 2); }
+
+  syncTouchUI();
+  render(now);
+  requestAnimationFrame(frame);
+}
+
+/* @region 91:boot — bootstrap + window.__drift test surface */
+/* ---------------------------------------------------------------- bootstrapping */
+addEventListener('resize', resize);
+resize();
+game.field = 1;
+resetWorld();
+world.ship.invuln = 1e9;      // attract-mode ship is a camera, not a target
+game.state = 'TITLE';
+showPanel('title');
+if (location.hash === '#fast') { game.state = 'PLAY'; showPanel('none'); }
+
+/* small test surface so the harness can poke the sim */
+const __drift = {
+  game, world, CFG, startRun, step, fracture, spawnField,
+  get rocks() { return world.rocks; },
+  get bullets() { return world.bullets; },
+  get ship() { return world.ship; },
+  /* Replace the pressed-key set, never merge into it. A merge made `setKeys({})`
+     a no-op, so a section that held FIRE leaked that held key into every later
+     section — the ship kept shooting during a momentum assertion, and the
+     escaping bullets (not the solver) were what broke it.                    */
+  setKeys(k) {
+    for (const key in keys) delete keys[key];
+    for (const key in k) keys[key] = !!k[key];
+    /* The test harness owns `keys` directly, so refcounts would go stale.
+       Clearing them keeps a harness-driven release honest.                */
+    for (const key in TOUCH.held) TOUCH.held[key] = 0;
+    paintPads();
+  },
+  touch: TOUCH, keys, pressKey, pauseToggle, restartRun, toggleMute,
+  get contactCount() { return contactCount(); },
+  reseed, seedPin: SEED_PIN, get seed() { return getSeed(); },
+};
+window.__drift = __drift;
+
+requestAnimationFrame(frame);
+
+/* The harness contract (ARCH §6): dev/stub.js and the probes read internals
+   from these exports instead of the old bare-name epilogue. */
+export {
+  CFG, W, SEED_PIN, reseed, getSeed,
+  Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings,
+  world, broadphase, contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture,
+  game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute,
+  resetWorld, startRun, toTitle, spawnField, syncTouchUI,
+  step, resize, stars, render, drawHUD, sfx,
+  frame, __drift,
+};

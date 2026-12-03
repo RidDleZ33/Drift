@@ -1,7 +1,14 @@
-/* Loads ../game.js in node with just enough DOM/canvas stubbed to run the
-   simulation headlessly. Returns the game's internals. */
+/* DRIFT — headless loader (post-0-S).
+   Installs the DOM/canvas stubs on globalThis, THEN loads src/main.js — the
+   ESM graph reads document/window at evaluation time, so order matters
+   (ARCHITECTURE §1.1 exp 2). Node 22's require() runs the ESM graph
+   synchronously and returns its namespace, which replaces the old bare-name
+   eval epilogue: internals come from main.js's exports.
+
+   Module instances are cached per process; re-installing reboots the world
+   (resize + resetWorld + TITLE), and the determinism replays still run each
+   scenario in a fresh child process. */
 const path = require('path');
-const fs = require('fs');
 
 const noop = () => {};
 const gradient = () => ({ addColorStop: noop });
@@ -58,16 +65,13 @@ function install(opts = {}) {
   global.__canvasStub = canvasStub;
   global.__els = els;
 
-  const src = fs.readFileSync(path.resolve(__dirname, '../game.js'), 'utf8');
-  (0, eval)(src + `
-;globalThis.__t = {
-  Body, Rock, Ship, Bullet, world, game, W, CFG, stars, sfx, particles, sparks, rings,
-  step, render, fracture, contacts, broadphase, resetWorld, startRun, toTitle,
-  setKeys: __drift.setKeys, solveContact, testPair, onImpact, frame,
-  liveContacts: () => contacts.slice(0, __drift.contactCount),
-  liveContactN: () => __drift.contactCount,
-};`);
-  return globalThis.__t;
+  const M = require(path.resolve(__dirname, '../src/main.js'));
+  const t = Object.assign({}, M);               // every export, by name
+  t.canvasStub = canvasStub;
+  t.setKeys = k => M.__drift.setKeys(k);
+  t.liveContacts = () => M.contacts.slice(0, M.contactCount());
+  t.liveContactN = () => M.contactCount();
+  return t;
 }
 
 module.exports = { install, canvasStub };

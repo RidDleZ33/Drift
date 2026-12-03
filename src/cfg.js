@@ -1,0 +1,119 @@
+/* DRIFT band 00-02 — support helpers, CFG, viewport.
+   Pure inputs: no game knowledge, no imports. Everything downstream may
+   import this file; this file imports nothing. */
+'use strict';
+
+/* @region 00:support — math/format helpers — zero dependencies */
+/* ------------------------------------------------------------------ helpers */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+/* Seeded PRNG — mulberry32. All simulation randomness flows through here, so
+   a pinned seed replays a run step-for-step: the seed IS the save file
+   (DESIGN §4.3, §10.2 #9). Unpinned boots draw one fresh seed so arena play
+   never repeats; `#seed=NNNN` pins it (comma-combinable with #touch). The
+   parse lives here, not in 91:boot, because boot's resetWorld() consumes
+   randomness before the boot band runs — a later parse would seed the world
+   after the dice were already rolled.                                       */
+const SEED_PIN = (() => {
+  const h = (typeof location === 'object' && location && location.hash || '').replace(/^#/, '');
+  for (const t of h.split(',')) {
+    if (!t.startsWith('seed=')) continue;
+    const n = parseInt(t.slice(5), 10);
+    if (Number.isFinite(n)) return n >>> 0;
+  }
+  return null;
+})();
+let SEED = SEED_PIN !== null ? SEED_PIN : Math.floor(Math.random() * 0x100000000);
+function reseed(s) { SEED = s >>> 0; }
+function mulberry32() {
+  SEED = (SEED + 0x6d2b79f5) >>> 0;
+  let t = SEED;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const rnd = (a = 1, b) => (b === undefined ? mulberry32() * a : a + mulberry32() * (b - a));
+const rndi = (a, b) => Math.floor(rnd(a, b + 1));
+const mag = v => Math.sqrt(v.x * v.x + v.y * v.y);
+const wrapPI = a => { a = (a + Math.PI) % TAU; return a < 0 ? a + Math.PI : a - Math.PI; };
+const pick = a => a[Math.floor(mulberry32() * a.length)];
+const UNITS = [[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, '']];
+function fmt(n) {
+  const s = n < 0 ? '-' : '', a = Math.abs(n);
+  if (a === 0) return '0';
+  for (const [k, u] of UNITS) if (a >= k) return s + (a / k).toFixed(a / k >= 100 ? 0 : a / k >= 10 ? 1 : 2) + u;
+  return a < 10 ? s + a.toFixed(2) : s + a.toFixed(0);
+}
+
+/* @region 01:config — CFG — every physical constant, real SI units */
+/* ------------------------------------------------------------------- config */
+/* 1 pixel == 1 metre. Velocities are therefore read as m/s, forces as N.    */
+const CFG = {
+  DT: 1 / 120,            // fixed physics step (never variable: no tunneling surprises)
+  PX_PER_M: 1,
+
+  DENSITY: 2600,          // kg/m^3 — basalt-ish
+  THRUST: 265,            // m/s^2 main engine
+  TORQUE: 5.4,            // rad/s^2 attitude thrusters (bang-bang RCS)
+  SPIN_MAX: 3.2,          // rad/s
+  SPIN_DAMP: 0.9,         // RCS rate damping
+  BULLET_SPEED: 820,      // m/s muzzle velocity, measured relative to the recoiling gun
+  BULLET_M: 3,            // kg — a penetrator dart
+  BULLET_LIFE: 1.5,       // s
+  FIRE_CD: 0.22,
+  MAX_BULLETS: 7,
+  BULLET_CD: 0.09,        // cooldown before a spent bullet may die
+  REST: 0.9,              // restitution: rock is springy, space is not sticky
+  MU: 0.35,               // Coulomb friction coefficient
+  POS_SLOP: 0.6,          // m — allowed overlap before correction kicks in
+  POS_BAUMGARTE: 0.18,    // velocity bias per step, applied only while approaching
+  POS_STIFFNESS: 0.4,     // positional projection per pass (adds no energy)
+  POS_PASSES: 2,
+  BIAS_MAX: 45,           // m/s — cap on the penetration-recovery bias velocity
+  BOUNCE_MIN: 8,          // m/s — below this, contacts are perfectly inelastic
+  SPEC_STRENGTH: 3.4e5,   // J/kg — specific fracture energy of basalt (impact spall)
+  CHIP_MIN: 0.0015,       // fraction of the fracture budget needed to scar rock
+  SHIP_HULL: 100,
+  SHIP_CD: 1.5,           // hull contact damping
+  BULLET_E: 0,              // a penetrator embeds / passes through; it never ricochets
+  BULLET_CD_R: 0.05,
+  ROCK_CD: 0.15,
+  BODY_CAP: 130,
+};
+
+/* @region 02:viewport — W + canvas/ctx binding, torus wrap geometry */
+/* --------------------------------------------------------------------- world */
+const W = { w: 0, h: 0, dpr: 1 };
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function wrapDelta(d, s) {
+  const hs = s * 0.5;
+  if (d > hs) d -= s; else if (d < -hs) d += s;
+  return d;
+}
+function wrapPoint(p) {
+  if (p.x < 0) p.x += W.w; else if (p.x >= W.w) p.x -= W.w;
+  if (p.y < 0) p.y += W.h; else if (p.y >= W.h) p.y -= W.h;
+}
+function wrapPointSoft(p) {
+  p.x = ((p.x % W.w) + W.w) % W.w;
+  p.y = ((p.y % W.h) + W.h) % W.h;
+}
+/* Value-returning siblings (moved out of the solver region at the split:
+   as a top-level `const` read by fracture's spawn math, they would be a
+   cross-module top-level read — the imports.js §3 scan flagged it, and it
+   is exactly the TDZ class the band system exists to prevent).           */
+const wrapX = v => ((v % W.w) + W.w) % W.w;
+const wrapY = v => ((v % W.h) + W.h) % W.h;
+
+/* SEED is a module-private `let`; reseed()/getSeed() are the legal accessors
+   for other modules (imported bindings are read-only across files). */
+function getSeed() { return SEED; }
+
+export {
+  TAU, clamp, lerp, fmt, mag, pick, wrapPI,
+  SEED_PIN, mulberry32, reseed, rnd, rndi, getSeed,
+  CFG, W, canvas, ctx, wrapDelta, wrapPoint, wrapPointSoft, wrapX, wrapY,
+};

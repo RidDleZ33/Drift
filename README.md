@@ -4,7 +4,10 @@ Asteroids, but nothing is scripted. Every rock on screen is a rigid body with
 mass, moment of inertia and momentum, and the ship is one too. Physics runs at a
 fixed 120 Hz and Newton does the acting.
 
-Open `index.html` in a browser. No build step, no dependencies, no server.
+Play it on any static http(s) host — GitHub Pages, Netlify, or locally via
+`node dev/serve.js`. No build step, no bundler, no dependencies to install:
+plain ES modules served as-is. (Until Phase 0-S lands, the engine is still one
+`game.js`; a local `file://` double-click still works for that legacy shape.)
 
 ## Controls
 

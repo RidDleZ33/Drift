@@ -16,31 +16,26 @@ module layering in [`DRIFT-ARCHITECTURE.md`](DRIFT-ARCHITECTURE.md).
 
 ---
 
-## 1. The constraint that picks the design
+## 1. The load path (revised 2026-12-03: static http hosting)
 
-Verified in Chromium against the game's own load path (`file://`, opaque
-origin), 2026-12-02:
+Original verification (2026-12-02, over `file://`): `fetch('system.json')`
+fails with an opaque origin; script-registration and `localStorage` work. That
+constraint was scheme-specific — the game is **static-hosted over http(s)**,
+where `fetch` works normally (re-verified with Chromium against a static
+server, 2026-12-03). Consequences under the hosting model:
 
-| capability | over `file://` | consequence |
-|---|---|---|
-| `fetch('system.json')` | **fails** — `TypeError: Failed to fetch` | cannot load data files at runtime |
-| `<script src="system-x.js">` | **works** — populates a global registry | bundled systems are plain script files |
-| `localStorage` | **works** — write and read back | paste-a-system needs no server |
+1. **Tier 3 is promoted to available-now:** a `systems/*.json` file picker and a
+   `?system=url` loader are ordinary `fetch` calls. No server to run; any static
+   host serves JSON.
+2. The **bundled baseline** shifts from script-tag self-registration to
+   **static ES imports** (`import homerun from './systems/homerun.js'`),
+   matching the post-pivot module architecture (ARCHITECTURE §1.2). The
+   `register(manifest)` call is unchanged — only *how the file arrives* changed.
+3. Sharing stays cheap: **one integer** (the seed, §4.3), a URL, or a pasted
+   manifest (still works, `localStorage` unchanged).
 
-Consequences, stated plainly:
-
-1. A runtime "open a `.json` system file" feature requires the static-server
-   option from ARCHITECTURE §5. It is *not free* under the current
-   double-click-to-play promise, so it is a **later tier**, not the baseline.
-2. The baseline is a **script-registered manifest**: a system is a small `.js`
-   file that calls `DRIFT.systems.register({...})`. It is still 100% declarative
-   data; the wrapper exists only because `file://` cannot fetch.
-3. The share format on the wire is **one integer** (the seed, §4.3 of the design
-   doc) or a compact manifest string pasted into a box, which round-trips
-   through `localStorage`. Neither needs a server.
-
-This is why the format is designed to be **expressible as an object literal
-today and as JSON later** without changing its shape.
+The format remains **pure JSON data** — that design choice made this revision a
+documentation edit instead of a schema change.
 
 ---
 
@@ -180,8 +175,8 @@ The engine refuses to run an unstable system; it does not shrug and load it.
 | tier | mechanism | server? | status |
 |---|---|---|---|
 | **1. seeded** | `seed:int` → full system (design §4.3) | no | design-locked; the wire format |
-| **2. manifest** | bundled `systems/*.js` self-register, or paste a manifest string | no | **this spec** |
-| **3. file picker** | open `systems/*.json` via `fetch` | **yes** — ARCHITECTURE §5 server option | deferred |
+| **2. manifest** | bundled `systems/*.js` imported as modules, or paste a manifest string | static host | **this spec** |
+| **3. file picker / URL** | open or fetch `systems/*.json` | static host (already the delivery model) | **available now** (promoted 2026-12-03) |
 
 - **Registry:** `DRIFT.systems.register(manifest)` appends to a list. Bundled
   systems are plain `<script>` tags in `index.html` *after* the engine script

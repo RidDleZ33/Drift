@@ -3,9 +3,9 @@
 > Read me first. I am the only file that says "what now." Updated by each
 > closing chat in its closing commit. Contract: `docs/DEV-PROCESS.md`.
 
-Updated: 2026-12-03 · branch `system-mode` · tree clean after closing commit
+Updated: 2026-12-03 (rev 2) · branch `system-mode` · tree clean after closing commit
 
-## Phase: 0a complete — seeded PRNG + determinism proven
+## Phase: 0a complete · **delivery pivot recorded — Phase 0-S (module split) is NEXT**
 
 | done | milestone |
 |---|---|
@@ -18,7 +18,8 @@ Updated: 2026-12-03 · branch `system-mode` · tree clean after closing commit
 Remaining phases (authoritative table: DESIGN §11):
 
 - [x] **0a** — seeded PRNG + determinism assertion ← done 2026-12-03
-- [ ] **0b** — `MODE` selector + `05:camera` pan/zoom; Arena untouched, 56/56 ← **NEXT**
+- [ ] **0-S** — physical split: `game.js` → `src/*.js` ES modules + static server (NEW, inserted by the hosting pivot) ← **NEXT**
+- [ ] **0b** — `MODE` selector + `05:camera` pan/zoom; Arena untouched, 56/56
 - [ ] **1** — star as `Body`, softened kick + equal/opposite reaction, raw deltas
 - [ ] **2** — Δv/propellant, gun-as-rocket, instrument cluster
 - [ ] **3** — `34:sysformat` validator → `32:gen` generator → rails → warp
@@ -44,11 +45,22 @@ Remaining phases (authoritative table: DESIGN §11):
   `stub.install()` in the same process throws on redeclare. Section 13 adds
   4 assertions (same-seed hash-equal, different-seed differs, pin visibility,
   unpinned boot differs) — 56 total, above the "53+" exit bar.
+- **Delivery pivot (2026-12-03, before 0b):** the `file://` double-click
+  premise was a misunderstanding — the game will be static http(s) hosted.
+  Re-verified on the real toolchain: ESM over http in Chromium WORKS (zero
+  errors); Node globals-then-dynamic-import WORKS (stub.js pattern survives);
+  ESM cycles with function-body reads WORK (the 12 backward edges survive as
+  cyclic imports; only top-level cross-`const` reads are order-dependent).
+  ARCHITECTURE option B chosen permanently; split inserted as Phase 0-S
+  before 0b so camera/gravity/rails land as native modules. FORMAT tier 3
+  (JSON system files via `fetch`) promoted to available-now. README promise
+  amended: "no build step; any static host, or `node dev/serve.js` locally."
 
 ## Open threads
 
-- `file://` load results (fetch fails; script+localStorage work) verified in
-  Chromium only. Cross-browser check needed before the no-server promise ships.
+- Cross-browser: all ESM/http findings verified in Chromium only. Re-check
+  Firefox/Safari at deploy time (static hosting removes the scheme risk, not
+  the engine-implementation risk).
 - Cut `render→viewport` (140 edges) by passing `ctx`/`W` into draw functions —
   fold into 0b camera work, it rewrites those call sites anyway (ARCH §8.2).
 - FORMAT §10 questions — decide in Phase 3: manifest body cap; moon-of-moon
@@ -70,7 +82,37 @@ Remaining phases (authoritative table: DESIGN §11):
 `20261203` replays 10 000 steps to FNV-1a `9847ffe8` twice across fresh
 processes; seed `987654321` → `2ec95536`; unpinned boots differ.
 
-## NEXT-PROMPT → Phase 0b (paste into a fresh conversation)
+## NEXT-PROMPT → Phase 0-S (paste into a fresh conversation)
+
+> **DRIFT Phase 0-S — physical split into ES modules.** The hosting pivot is
+> recorded (ARCHITECTURE §1.1–1.2, Deviations above): static http(s), option B
+> permanent. Cut `game.js` into `src/*.js` along the existing 20 region tags —
+> one file per band-group per ARCHITECTURE §5's file map (`cfg.js, bodies.js,
+> solver.js, world.js, state.js, step.js, view.js, audio.js, main.js` — adapt
+> as reality demands, keep the band DAG as the import DAG). Rules: (1) hoist
+> the 12 backward symbols FIRST (measure with `node dev/regions.js`; bulk =
+> hoist `sfx` declaration above solver, move lifecycle fn decls — function
+> declarations across cycles are fine per §1.1 exp 3); (2) no top-level reads
+> across module boundaries, ever (TDZ — exp 2); (3) each file exports what
+> other bands consume; `main.js` owns boot + `window.__drift`; (4) harnesses:
+> `dev/stub.js` — install globals on `globalThis`, then `await import()` the
+> modules, read the test surface from `main.js` exports instead of the bare-
+> name epilogue; `dev/browser-test.js` — add the ~20-line static server
+> (verified pattern: `Content-Type: text/javascript` for .js, serve index.html
+> at `/`), swap `file://` for `http://127.0.0.1:PORT/`; (5) add `dev/serve.js`
+> (same 20-line server, human-useful, keep it dependency-free); (6) retire
+> `dev/regions.js` → `dev/imports.js`: lints the src/ graph for the two
+> surviving rules (no foreign top-level const reads; imports respect band
+> order — use the same cheap regex approach, no parser deps). Determinism
+> must survive untouched: same seed → same replay hash (the 0a assertions are
+> the regression net). Exit: `node dev/imports.js` green, `node
+> dev/physics-test.js` 56/56, `node dev/browser-test.js` 73/73, game plays at
+> http://localhost via dev/serve.js, STATUS updated (0-S checked, NEXT-PROMPT
+> for 0b rewritten to target `src/05-camera.js`), one commit (rename-detected:
+> `git mv` history preserved), push. This is the most mechanical phase ever
+> designed — if it fights you, the measurements lied; stop and report.
+
+## (archived) NEXT-PROMPT → Phase 0b — superseded by 0-S, will be rewritten at 0-S close
 
 > **DRIFT Phase 0b — MODE selector + camera pan/zoom.** In `game.js`, add
 > band `05:camera` (between `01:config` and the body regions; region tags

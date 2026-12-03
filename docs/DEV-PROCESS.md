@@ -53,6 +53,8 @@ doesn't hold up standalone, it's not done.
 
 - Phase work on `system-mode` (or a `phase-N` branch off it, merged back at
   close). Never push mid-red.
+- Multi-commit phases: push at green checkpoints only; if a chat dies, the
+  ledger + last pushed green are the recovery point.
 - Evidence scripts in `docs/evidence/` patch `game.js` in place and restore
   it; after running them `git status` must show clean — if not, restore from git.
 
@@ -71,19 +73,21 @@ them. (~110 tokens)
 
 ```
 You are working on DRIFT, a Newtonian-asteroids game: /home/user/drift,
-GitHub RidDleZ33/Drift, active branch system-mode.
+GitHub RidDleZ33/Drift, active branch system-mode. Static http(s) delivery.
 
 Rules, in order:
 1. The repo is the source of truth; chat and memory are caches. Read
    docs/STATUS.md FIRST — it is the only file that says what to do next.
 2. Before editing: git log -5 + status; confirm HEAD matches STATUS.md; run
-   node dev/regions.js and node dev/physics-test.js. Expected greens are in
-   STATUS.md. Mismatch = stale tree: stop and report, do not "fix" blindly.
-3. Done = all three suites green (regions, physics, browser), docs/STATUS.md
-   updated (checkbox, deviations, NEXT-PROMPT), one clean commit, pushed.
-   Full contract: docs/DEV-PROCESS.md.
-4. game.js stays ONE file (file:// = product promise: no build, no server).
-   Physics constants are real SI in CFG. New claims need a measurement.
+   the suites STATUS.md lists (currently regions/imports, physics — browser
+   before closing). Expected greens are in STATUS.md. Mismatch = stale tree:
+   stop and report, do not "fix" blindly.
+3. Done = all suites green (as listed in STATUS.md: imports/regions, physics,
+   browser), docs/STATUS.md updated (checkbox, deviations, NEXT-PROMPT), one
+   clean commit, pushed. Full contract: docs/DEV-PROCESS.md.
+4. Delivery: static http(s) + ES modules, no bundler (docs/DRIFT-ARCHITECTURE
+   §1.1). Until Phase 0-S cuts game.js into src/, it stays ONE file. Physics
+   constants are real SI in CFG. New claims need a measurement.
 5. No scope creep: discoveries go to STATUS.md open threads, not into the diff.
 ```
 
@@ -91,7 +95,8 @@ Rules, in order:
 
 - No scope creep: a phase prompt does its phase. Ideas discovered mid-phase go
   to STATUS.md → Open threads, not into the diff.
-- game.js is one file until the split trigger (ARCHITECTURE §5); `file://` is
-  a product promise (no build, no server) — breaking it requires an explicit,
-  recorded decision.
+- Delivery: ES modules over static http(s), no bundler, no transpile
+  (ARCHITECTURE §1.1–1.2; the old `file://` single-file premise is dead —
+  pivot recorded 2026-12-03). `game.js` is the only engine file until Phase
+  0-S cuts it into `src/`; after 0-S, new code goes in `src/*.js`.
 - Physics numbers stay real SI in CFG; new claims get a script or a citation.

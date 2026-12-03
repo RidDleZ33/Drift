@@ -4,28 +4,56 @@ Engineering-facing. This is where module layout, load-order rules and the test
 harness contract live, so `DRIFT-SYSTEM-DESIGN.md` can stay about physics and
 gameplay. Product decisions stay there; the code plan here only serves them.
 
-Status: **staged split — regions now, files at Phase 0/1.** Decided 2026-12-02
-by measurement, not preference. The measurements are reproduced by
-`node dev/regions.js`, which is part of the test loop alongside the two suites.
+Status: **SUPERSEDED CONSTRAINT (2026-12-03) — the physical split is now
+unblocked and scheduled as Phase 0-S.** The `file://` premise below was
+wrong: the game will be static-hosted over http(s) like any web page, which
+removes the module prohibition entirely. This document records both the
+original measured reasoning (it explains why the regions exist) and the
+revised plan; §1–§2 stand as history, §1.1–§1.2 and §5 carry current truth.
 
 ---
 
-## 1. Why `game.js` is one file today
+## 1. Why `game.js` was one file (history, superseded — kept for provenance)
 
-Not taste. Two verified constraints:
+Not taste at the time. Two verified constraints under the *then-assumption*
+that the game must run from a double-clicked local file:
 
-1. **`file://` forbids ES modules.** `dev/browser-test.js` loads the game over
+1. **`file://` forbids ES modules.** `dev/browser-test.js` loaded the game over
    `file://`. Chromium refuses a module script from that scheme
    (observed: `REQFAIL …/src/main.js :: net::ERR_FAILED`), and a classic script
    containing `import` throws `Cannot use import statement outside a module`.
-   So the current promise — *"Open `index.html`. No build step, no dependencies,
-   no server"* — is only satisfiable with exactly one classic script.
 2. **The headless harness evals the file.** `dev/stub.js` reads `game.js` and
    `eval`s it against a stubbed canvas/DOM, then its epilogue references bare
    names (`Body, Rock, world, game, CFG, step, fracture, contacts, broadphase,
    …`). `dev/audit.js` and ~9 probes ride the same contract.
 
-Both are cheap to break, but each break is a product promise, not a refactor.
+### 1.1 What changed (2026-12-03, measured)
+
+The hosting model is **static http(s)**, not double-clicked `file://`. The
+module prohibition was scheme-specific, and the fix cost one afternoon of
+experiments on the actual toolchain:
+
+| experiment | result | consequence |
+|---|---|---|
+| ES modules + cross-module imports + canvas, over `http://127.0.0.1` in headless Chromium | **WORKS, zero console errors** | `index.html` ships `<script type="module">`; real module boundaries available |
+| Node: install DOM stubs on `globalThis`, **then** `await import('./engine.js')` | **WORKS** | `dev/stub.js` swaps `eval` for dynamic import; globals pre-install survives. Bonus: module **exports** replace the bare-name epilogue |
+| Import cycle + function-body reads across files (function declarations; `const` object read post-evaluation) | **WORKS** (live bindings resolve at call time) | the 12 backward edges survive the split as legal cyclic imports, provided nothing reads a foreign `const` at *top level* |
+| Import cycle + top-level cross-read of a foreign `const` | **order-dependent** — works only if the producer happens to evaluate first | keep the rule: no top-level reads across module boundaries, ever |
+
+### 1.2 What the pivot changes (current contract)
+- Delivery is ARCHITECTURE §5 **option B, permanently**: `src/*.js` ES modules,
+  no bundler, no transpile — a bundler stays *optional*, never required.
+- The README promise becomes: **"no build step; any static host, or
+  `node dev/serve.js` locally."** Static hosting also means `fetch()` works,
+  promoting FORMAT tier 3 (JSON system files) from "needs a server someday"
+  to *available now*.
+- `dev/browser-test.js` gains a ~20-line static server (the pattern verified
+  above); `file://` goes away. Cross-browser caveat shrinks: every static host
+  is a normal origin.
+- Region tags in `game.js` map 1:1 onto `src/*.js` files (the band DAG becomes
+  the import DAG). `dev/regions.js` retires in favour of `dev/imports.js`,
+  which lints the same two rules across files: no cycles that read foreign
+  `const`s at top level, band-order respected by imports.
 
 ## 2. What the single file actually costs
 
@@ -149,7 +177,9 @@ src/main.js         band 90             ← owns window.__drift
 
 Before cutting, delete the 12 backward symbols (§2). The cut is then mechanical.
 
-Delivery options at that point, with what each costs — pick one, do not straddle:
+*(History: the option table below was written under the `file://` premise.
+Decision 2026-12-03: **option B, permanently** — see §1.1/§1.2. Options A and C
+are recorded so the choice has provenance, not because they remain open.)*
 
 | option | keeps | costs |
 |---|---|---|
@@ -157,10 +187,11 @@ Delivery options at that point, with what each costs — pick one, do not stradd
 | **B. ES modules + static server** | real import/export, no bundler | `index.html` stops working by double-click; `browser-test.js` needs a 20-line server; README promise rewritten honestly |
 | **C. classic multi-script** | no build, no server, real file split | a shared global namespace and manual load order — the current contract, spread wider |
 
-Default at trigger time: **A**, because it changes nothing the player or the
-tests observe. B is a legitimate later choice once the project outgrows a
-double-click demo; it should be argued on its own merits, not smuggled in with
-a refactor.
+~~Default at trigger time: A.~~ **Superseded: B is chosen** (static http
+hosting; all three enabling behaviors verified on the real toolchain, §1.1).
+The split no longer waits for MAX_LINES — it happens as Phase 0-S, before
+Phase 0b, because every subsequent phase writes into `src/` files anyway, and
+camera work (0b) lands natively in `05:camera.js`.
 
 ## 6. Test harness contract
 

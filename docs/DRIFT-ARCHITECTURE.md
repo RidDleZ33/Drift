@@ -135,6 +135,8 @@ band 32   gen          seeded procedural system — emits a manifest        (Pha
 band 34   sysformat    manifest schema + load-time validator (pure)       (Phase 3)
 band 07   prng         seeded PRNG replacing rnd/rndi/pick                (Phase 0 prereq)
 band 44   instruments  readouts + noise + logbook               (Phase 4)
+band 45   computer     OD fits + overlays + planner; writes only synthetic
+                       ctrl demand — see DRIFT-COMPUTER.md        (Phase 4/7)
 ```
 
 `camera` is band 05 rather than 70 so render can read it without a backward

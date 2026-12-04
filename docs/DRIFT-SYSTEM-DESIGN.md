@@ -238,8 +238,11 @@ This is the exact reason ion probes can orbit but never land, and why Philae bou
 
 ## 6. HUD: instruments, not answers
 
-The whole aesthetic thesis of DRIFT is *the math is the spectacle*. Instrument cluster, in
-priority order:
+The whole aesthetic thesis of DRIFT is *the math is the spectacle*. (The full
+mission-computer concept — panel, slingshot overlay, system scan, assisted
+flight — is elaborated in [`DRIFT-COMPUTER.md`](DRIFT-COMPUTER.md); every piece
+of it reuses §6.1's propagate-a-clone kernel and consumes §6.2's noise, never
+ground truth.) Instrument cluster, in priority order:
 
 | instrument | reading | why it matters |
 |---|---|---|

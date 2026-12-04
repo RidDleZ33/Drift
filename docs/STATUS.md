@@ -170,6 +170,13 @@ Remaining phases (authoritative table: DESIGN §11):
   prediction arcs).
 - Evidence scripts in `docs/evidence/` patch the old single `game.js`;
   they run only against pre-0-S checkouts (tag `phase-0a-done`).
+- **Ship's computer addendum written** (`docs/DRIFT-COMPUTER.md`, 2026-12-04,
+  architect chat): panel/overlay/scan/assisted-flight are one client module
+  (band 45) over P2–P4's seams — the computer computes, never reads ground
+  truth. Phase-7 candidate for course-plot + coast autopilot; P2 inherits
+  the panel framing for its cluster; P4 inherits scan = its own pipeline
+  plus a button. §7.2's error table needs re-measurement against shipped
+  softening (STAR_R=500) before SURVEY quotes numbers.
 
 ## Last verified green @ this closing commit (HEAD after push)
 

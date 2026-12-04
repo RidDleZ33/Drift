@@ -128,7 +128,7 @@ const KEYWORDS = new Set(('strict break case catch class const continue debugger
 
 /* =============================================================== 1. layout */
 head('1. module graph layout');
-const EXPECTED = ['05-camera.js', 'audio.js', 'bodies.js', 'cfg.js', 'main.js', 'solver.js', 'state.js', 'step.js', 'view.js', 'world.js'];
+const EXPECTED = ['05-camera.js', 'audio.js', 'bodies.js', 'cfg.js', 'gravity.js', 'main.js', 'solver.js', 'state.js', 'step.js', 'view.js', 'world.js'];
 EXPECTED.join() === FILES.join()
   ? ok(FILES.length + ' modules on disk, named per ARCH §5 (+ band 05 camera)', FILES.join(' '))
   : bad('unexpected file set', 'found: ' + FILES.join(' '));
@@ -180,6 +180,22 @@ const camTag = cam && cam.bands.some(b => b.num === 5);
 (!camTag && camBad.length === 1 && camBad[0] === 'missing') ? bad('05-camera.js missing') :
   camTag && !camBad.length ? ok('05-camera.js: band 05, imports only cfg.js', 'render-path transform; sim bands 10–60 must never import it') :
     bad('05-camera.js must import ONLY cfg.js', cam ? 'found: ' + cam.imports.map(i => i.from).join(' ') : '');
+/* 1: gravity is band 22 — a force pass called from step() (band 60) only.
+   Its ONLY import is cfg (band 0); it takes the body list as an argument
+   so no band-20 or band-30 edge is needed (measured: solver reads the
+   open-chart flag off the bodies, testPair needs no gravity import).
+   main.js may re-export it — the entry module is exempt from the DAG.   */
+const grav = mods.get('gravity.js');
+if (!grav) bad('gravity.js missing');
+else {
+  const gImpOk = grav.imports.every(i => path.basename(i.from) === 'cfg.js');
+  const gTag = grav.bands.some(b => b.num === 22);
+  const importers = [...mods.values()].filter(m => m.file !== 'main.js' && m.imports.some(i => i.from.endsWith('gravity.js'))).map(m => m.file);
+  gTag && gImpOk ? ok('gravity.js: band 22, imports only cfg.js', 'force pass; body list arrives as an argument') :
+    bad('gravity.js must carry band 22 and import only cfg.js', 'tags: ' + grav.bands.map(b => b.num).join(',') + ' imports: ' + grav.imports.map(i => i.from).join(' '));
+  importers.length === 1 && importers[0] === 'step.js' ? ok('gravity is imported by step.js alone (besides main.js re-export)', 'the only call site is the band-60 force pass') :
+    bad('gravity.js imported by ' + (importers.join(' ') || 'nobody') + ' — only step.js may call the pass');
+}
 const importMain = [...mods.values()].filter(m => m.file !== 'main.js' && m.imports.some(i => i.from.endsWith('main.js')));
 importMain.length ? bad('something imports main.js — boot must stay the entry point', importMain.map(m => m.file).join(' ')) :
   ok('main.js is the leaf entry point', 'owns boot + window.__drift; nothing imports it');
@@ -267,7 +283,10 @@ const need = ['CFG', 'W', 'game', 'world', 'step', 'Rock', 'Ship', 'Bullet', 'fr
   'projectPositions', 'noteImpact',
   /* 0b: camera state is harness-visible — the browser suite asserts SYSTEM
      input moves it and ARENA pins it (the band-05 contract).           */
-  'camera', 'updateCameraInput'];
+  'camera', 'updateCameraInput',
+  /* 1: the gravity pass + the primary are part of the contract: the
+     physics suite measures conservation through these exports.        */
+  'Star', 'gravityConfig', 'applyGravity', 'potentialEnergy', 'angularMomentum', 'circSpeed', 'softLen', 'includeBody'];
 const missing = need.filter(n => !main.exports.has(n));
 missing.length ? bad('main.js does not export harness names: ' + missing.join(' ')) :
   ok('main.js exports the full harness surface (' + need.length + ' names)', 'stub.js reads internals from exports, no bare-name epilogue');

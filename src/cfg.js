@@ -103,6 +103,26 @@ const CFG = {
   ROCK_CD: 0.15,
   BODY_CAP: 130,
 
+  /* ---- Gravity (band 22 force pass reads these; ARENA semantics unchanged).
+     The classic constant is SI. ARENA default: G = 0 → gravity OFF, and it
+     stays off unless this dial is explicitly raised. SYSTEM mode is the
+     opposite: on by default through G_SYS. G_eff = G × G_SCALE (DESIGN
+     §4.1: ×1e6 so a 1e12 kg primary yields the playable v_circ(1 km) =
+     80 m/s of §4.2 — this is a dwarf primary, not a sun).               */
+  G: 0,                    // m³/(kg·s²) — ARENA gravity dial: 0 = off
+  G_SYS: 6.5e-6,           // SYSTEM default: G_eff = G_SYS × G_SCALE = 6.5,
+                           // so μ* = G_eff × M* = 6.5e6 m³/s² exactly
+                           // (DESIGN §4.1 rule 1 + §4.2's playability math)
+  G_SCALE: 1e6,            // G_eff multiplier (DESIGN §4.1)
+  STAR_R: 500,             // m — primary collision radius (boot SYSTEM)
+  STAR_M: 1.0e6,           // kg — M* = μ*/G_eff exactly (DESIGN §4.1 rule 1):
+                           // 6.5e6 / 6.5 = 1e6 kg. A dwarf-primary mass at a
+                           // 500 m softening/collision radius; Phase 3's
+                           // format assigns real material structure.
+  SHIP_ORBIT_R: 1200,      // m — SYSTEM boot: hull on a circular orbit at R
+  SYS_BOOT_ZOOM: 0.3,      // SYSTEM boot zoom: primary + hull in one frame
+  G_CUT_F: 2,              // ARENA interaction cutoff = F × min(W,H)/2 (DESIGN §10.1), only when G > 0
+
   /* SYSTEM-mode camera (band 05). Render-path only — the sim never reads
      these, so replay hashes are camera-independent by construction.       */
   ZOOM_MIN: 0.05,         // 1/20 — the whole system (Phase 1 scale)

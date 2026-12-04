@@ -3,9 +3,9 @@
    game object: solver/step/view write them, and writes to another module's
    imported `let` are illegal under ESM, properties are not. */
 import { TAU, W, CFG, rnd, wrapDelta, canvas, HASH_PARAMS } from './cfg.js';
-import { Rock, Ship, PAL, particles, rings, sparks, puff, ring, chunk } from './bodies.js';
+import { Rock, Ship, Star, PAL, particles, rings, sparks, puff, ring, chunk } from './bodies.js';
 import { world } from './world.js';
-import { update as cameraUpdate, reset as cameraReset, zoomAt } from './05-camera.js';
+import { camera, update as cameraUpdate, reset as cameraReset, zoomAt } from './05-camera.js';
 import { sfx } from './audio.js';
 /* @region 40:state — game object — the TITLE/READY/PLAY/PAUSE/OVER machine */
 /* ==========================================================================
@@ -345,9 +345,53 @@ function spawnField(n) {
   }
 }
 
+/* SYSTEM world (Phase 1, DESIGN §3.1): an open chart centered on the
+   primary — no torus, no fields. The star is a real Body (mass, inertia,
+   momentum) and gravity (band 22) is on; every body here carries
+   openIntegrate, the per-body contract that wrapPoint must never fold
+   unbounded coordinates and that world.includeBody enforces in the
+   broadphase and the force pass. The scene is primary + hull on a circular
+   orbit (v_c from the same Plummer formula gravity.js ships — measured in
+   the physics suite); rocks wait for Phase 3's generator (see the scene
+   note below — ARENA-mass rocks would chase each other, not the primary).
+   The camera lands zoomed out so primary + hull fit one frame; free look
+   (0b) does the rest. Follow-cam policy is a Phase 2 call (STATUS open
+   thread).                                                              */
+function spawnSystem() {
+  world.star = new Star(0, 0);
+  const R = world.star.r;
+  const mu = CFG.G_SYS * CFG.G_SCALE * world.star.m;   // G_eff · M*
+  /* v_circ in the Plummer field: v² = μ·r²/(r² + R*²)^{3/2} — the same
+     softened field gravity() integrates; gravity.js re-exports the
+     formula for the harness so boot and test cannot both be wrong.    */
+  /* Softening is per-PAIR (R* = r_A + r_B — gravity.js softLen), so the
+     hull's circular speed must use the star+hull length, not the star
+     alone: with R fixed at 500 m the boot orbit would land 1 % eccentric
+     (measured r ∈ [1200, 1225] before the correction).                  */
+  const circ = (r, Rs) => { const s = r * r + Rs * Rs; return Math.sqrt(mu * r * r / (s * Math.sqrt(s))); };
+  const open = b => { b.openIntegrate = true; return b; };
+
+  /* The scene: primary + hull on a circular orbit (v_c ≈ 65 m/s at 1.2 km,
+     a 116 s period — the §4.2 regime). Rocks wait for Phase 3's generator:
+     ARENA-mass rocks (2e9 kg) outweigh M* = 1e6 kg by 2000×, so scripted
+     "orbiting" rocks would chase EACH OTHER, not the primary — the disk
+     mass rule (DESIGN §4.1 #4: disk ≤ 3% of M*) is what makes them fit,
+     and that ships with the generator.                                  */
+  const s = new Ship(CFG.SHIP_ORBIT_R, 0);
+  s.a = -Math.PI / 2;                                  // prograde (CCW)
+  s.vy = circ(CFG.SHIP_ORBIT_R, R + s.r);
+  world.ship = open(s);
+
+  cameraReset();                                       // identity, pan = centre…
+  camera.pan.x = 0; camera.pan.y = 0;                  // …barycentre at centre…
+  zoomAt(W.w * 0.5, W.h * 0.5, CFG.SYS_BOOT_ZOOM);     // …primary + hull in frame
+}
+
 function resetWorld() {
   world.rocks.length = 0; world.bullets.length = 0;
   particles.length = 0; rings.length = 0; sparks.length = 0;
+  if (game.mode === 'SYSTEM') { spawnSystem(); return; }
+  world.star = null;                                   // ARENA never has a primary
   world.ship = new Ship(W.w * 0.5, W.h * 0.5);
   spawnField(Math.min(3 + game.field, 9));
 }

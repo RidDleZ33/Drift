@@ -191,9 +191,13 @@ src/cfg.js          band 00-02          ← no imports (support + CFG + viewport
 src/05-camera.js    band 05             ← imports cfg ONLY; render-path transform (0b)
 src/bodies.js       band 10-14          ← imports cfg
 src/solver.js       band 20             ← imports cfg, bodies; declared up-band: world, state, audio
-src/world.js        band 30             ← no imports (bare body registry)
+src/gravity.js      band 22             ← imports cfg ONLY; Plummer force pass, body list arrives
+                                          as an argument; imported by step.js ALONE (imports.js
+                                          enforces the sole-importer edge) — Phase 1
+src/world.js        band 30             ← no imports (bare body registry; gained the .star slot)
 src/state.js        band 40-50          ← imports cfg, bodies, world, camera; declared up-band: audio
-src/step.js         band 60             ← + gravity/rails/warp will get their own files
+src/step.js         band 60             ← imports gravity; the force pass runs here before
+                                          broadphase (rails/warp still get their own files)
 src/view.js         band 70-71          ← imports cfg (CFG/helpers only), bodies, world, state, camera;
                                           takes {canvas,ctx,W} as a vp struct — no DOM symbols (0b, §8.2)
 src/audio.js        band 80             ← imports cfg, state (down-band: game.muted)

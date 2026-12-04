@@ -356,7 +356,12 @@ let URL = '';
   phone.on('pageerror', e => phoneProblems.push('PAGEERROR: ' + e.message));
   phone.on('console', m => { if (m.type() === 'error') phoneProblems.push('CONSOLE ERROR: ' + m.text()); });
   await phone.setViewportSize({ width: 844, height: 390 });   // iPhone 14 landscape
-  await phone.goto(URL + '#touch', { waitUntil: 'load' });
+  /* Seed pinned (Phase 1 bonus, STATUS open thread): the §9 death-slam
+     offset can straddle the wrap seam of the 390 px phone world on some
+     boot seeds, and wrapDelta flips the rock's approach — a 1-in-6 flake.
+     A pinned seed makes the phone page deterministic, and the hash params
+     parse '#seed=N,#touch' as one comma-list (0b parser).                */
+  await phone.goto(URL + '#seed=20261204,#touch', { waitUntil: 'load' });
   await sleep(500);
 
   /* CDP-level touch: pointerType 'touch' is what the game's listeners key on. */
@@ -546,12 +551,27 @@ let URL = '';
   pst = await phone.evaluate(() => window.__drift.game.state);
   pst === 'PLAY' ? ok('on-screen RESUME resumes') : bad('resume did not work', 'state=' + pst);
 
-  /* Death on a phone: pads must not stay held under the crash */
+  /* Death on a phone: pads must not stay held under the crash.
+     ISOLATED + WRAP-SAFE placement — fixes the STATUS §9 flake at its
+     root, not by seed luck. Measured cause (DIAG, this run): the hull has
+     been piloted around by the pad tests, so it parks near a big sibling
+     rock in the churned field; the old single `rocks[0]` slam got deflected
+     off its firing line (y drifted 86→16, vx bled 420→150) and whistled
+     past the hull instead of breaching it. Two fixes: (a) clear every
+     sibling so the killer rock travels a clean straight line, and (b) put
+     it on whichever side stays strictly inside [0, W] so it never straddles
+     the wrap seam (the pre-Phase-1 open-thread failure mode). A field
+     wider than 2·(r+r+90) always has such a side (844 > ~350). Deterministic
+     now — independent of which seed the pin landed on.                   */
   await phone.evaluate(() => {
-    const d = window.__drift, s = d.ship;
+    const d = window.__drift, s = d.ship, Ww = innerWidth;
     s.vx = 0; s.vy = 0; s.av = 0; s.invuln = 0; s.hull = 1;
-    for (const r of d.world.rocks) { r.vx = 0; r.vy = 0; }
-    const r = d.world.rocks[0]; r.x = s.x + r.r + s.r + 90; r.y = s.y; r.vx = -420; r.vy = 0;
+    const r = d.world.rocks[0];
+    d.world.rocks.length = 1;                 // isolation: nothing to deflect it
+    const d0 = r.r + s.r + 90;
+    r.y = s.y; r.vy = 0; r.av = 0;
+    if (s.x + d0 < Ww - 8) { r.x = s.x + d0; r.vx = -420; }   // rock east, closing west
+    else { r.x = s.x - d0; r.vx = 420; }                      // rock west, closing east
   });
   let phoneDied = true;
   await phone.waitForFunction(() => window.__drift.game.state === 'OVER', null, { timeout: 4000 }).catch(() => { phoneDied = false; });
@@ -725,7 +745,11 @@ let URL = '';
   await sys.mouse.wheel(0, 120);               // and back out
   await sleep(150);
   const zOut = await zoomState();
-  Math.abs(zOut.scale - 1) < 1e-6 ? ok('a matching notch out returns scale to exactly 1.0', String(zOut.scale)) : bad('zoom not reversible', String(zOut.scale));
+  /* Phase 1: SYSTEM boots zoomed out (SYS_BOOT_ZOOM 0.3 — primary + hull
+     in one frame, STATUS open thread's boot policy), so "returns to 1.0"
+     is stale: the honest claim is that zoom is exactly REVERSIBLE to the
+     pre-zoom value.                                                      */
+  Math.abs(zOut.scale - z0.scale) < 1e-9 ? ok('a matching notch out returns scale to its pre-zoom value', String(zOut.scale)) : bad('zoom not reversible', z0.scale + ' → ' + zOut.scale);
 
   // middle-drag pans the world the way a grabbed map moves
   const p0 = await zoomState();
@@ -760,6 +784,98 @@ let URL = '';
   sysClean.length === 0 ? ok('SYSTEM session throws no console errors', sysProblems.length ? `${sysProblems.length} autoplay-only notice(s) ignored` : 'clean console') : bad('SYSTEM console problems', sysClean.slice(0, 4).join(' | '));
   await sys.screenshot({ path: path.join(SHOTS, 'c1-system-play.png') });
   await sys.close();
+
+  /* ---------------------------------------------------------- 12. gravity in
+     the browser (Phase 1): the headless §14 carries the conservation
+     proofs; this section proves the WIRING works in real Chrome — the
+     primary boots as a Body, gravity is live, the scripted hull orbits
+     under rAF (not under step() calls), and the camera boots where
+     spawnSystem put it. The formulas come from __drift.gravity, so the
+     browser measures the shipped pass, never a re-roll of it.            */
+  section('12. gravity: the SYSTEM orbit is alive in the browser');
+  const grav = await ctx.newPage();
+  const gravProblems = [];
+  grav.on('pageerror', e => gravProblems.push('PAGEERROR: ' + e.message));
+  grav.on('console', m => { if (m.type() === 'error') gravProblems.push('CONSOLE ERROR: ' + m.text()); });
+  await grav.goto(URL + '#seed=20261203,#mode=system', { waitUntil: 'load' });
+  /* Park the cursor dead-centre before anything else: a fresh page leaves
+     the virtual pointer at the (0,0) corner, and edge-pan (rate 1 deep in
+     the band) would slide the boot camera long before this read. Centre =
+     rate 0, so spawnSystem's transform stays observable. This is a probe
+     placement, not a game behaviour — ARENA/SYSTEM physics is unaffected. */
+  await grav.mouse.move(640, 360);
+  await sleep(400);
+  await grav.keyboard.press('Enter');
+  await grav.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => {});
+  await grav.mouse.move(640, 360);              // re-park: PLAY wait may have drifted it
+
+  const gBoot = await grav.evaluate(() => {
+    const d = window.__drift, st = d.star, s = d.ship, c = d.camera;
+    return {
+      mode: d.mode, starM: st && st.m, starKind: st && st.kind, invM: st && st.invM,
+      cfgM: d.CFG.STAR_M, mu: d.CFG.G_SYS * d.CFG.G_SCALE * (st ? st.m : 0),
+      gravOn: d.gravity.config('SYSTEM').on, gravWrapSys: d.gravity.config('SYSTEM').wrap,
+      gravOnArena: d.gravity.config('ARENA').on, gArena: d.CFG.G,
+      scale: c.scale, pan: { x: c.pan.x, y: c.pan.y },
+      r: Math.hypot(s.x, s.y), v: Math.hypot(s.vx, s.vy),
+      vCirc: d.gravity.circSpeed(d.CFG.G_SYS * d.CFG.G_SCALE * d.star.m, Math.hypot(s.x, s.y), d.star.r + s.r),
+    };
+  });
+  gBoot.mode === 'SYSTEM' && gBoot.starKind === 'star' && gBoot.starM === gBoot.cfgM && gBoot.invM === 1 / gBoot.cfgM
+    ? ok('the primary boots as a real Body in Chrome', `M* = ${gBoot.starM.toExponential(2)} kg · invM live`)
+    : bad('star did not boot as a Body', JSON.stringify(gBoot));
+  gBoot.gravOn && !gBoot.gravWrapSys && !gBoot.gravOnArena && gBoot.gArena === 0
+    ? ok('gravity live in SYSTEM (raw deltas), ARENA dial stays off', `G_SYS on · wrap=false · CFG.G = ${gBoot.gArena}`)
+    : bad('gravity config wrong in browser', JSON.stringify(gBoot));
+  Math.abs(gBoot.mu - 6.5e6) / 6.5e6 < 0.01
+    ? ok('browser μ* lands on DESIGN §4.2', `μ* = ${gBoot.mu.toExponential(3)} m³/s²`)
+    : bad('μ* off spec', String(gBoot.mu));
+  Math.abs(gBoot.scale - 0.3) < 1e-9 && Math.abs(gBoot.pan.x) < 1e-9 && Math.abs(gBoot.pan.y) < 1e-9
+    ? ok('SYSTEM camera boots at the barycentre, zoomed out (harness-visible)', `scale=${gBoot.scale} pan=(0,0)`)
+    : bad('camera boot state wrong', JSON.stringify({ scale: gBoot.scale, pan: gBoot.pan }));
+  Math.abs(gBoot.v / gBoot.vCirc - 1) < 0.02
+    ? ok('the hull boots on a circular orbit (v_c from the shipped pass)', `|v| ${gBoot.v.toFixed(1)} vs v_c ${gBoot.vCirc.toFixed(1)} m/s @ r ${gBoot.r.toFixed(0)} m`)
+    : bad('boot orbit not circular', JSON.stringify(gBoot));
+
+  /* Real rAF — no step() poking from the harness: 8 s of frames (~1/14 of
+     the 116 s period). r must hold, the velocity vector must rotate, and
+     L about the primary must not wander. Tolerance 25 m: the physics
+     suite measured r ∈ [1200, 1200] m headless; a browser runs the same
+     fixed-DT accumulator, and the slack is measurement honesty.          */
+  const orbit = await grav.evaluate(() => new Promise(res => {
+    const d = window.__drift;
+    const s = d.ship, st = d.star;
+    const L0 = s.m * (s.x * s.vy - s.y * s.vx) + st.m * (st.x * st.vy - st.y * st.vx);
+    let rMin = Infinity, rMax = -Infinity, thPrev = Math.atan2(s.y - st.y, s.x - st.x), swept = 0, nan = false;
+    const t0 = performance.now();
+    const tick = () => {
+      const r = Math.hypot(s.x - st.x, s.y - st.y);
+      if (!Number.isFinite(r) || !Number.isFinite(s.vx)) nan = true;
+      rMin = Math.min(rMin, r); rMax = Math.max(rMax, r);
+      const th = Math.atan2(s.y - st.y, s.x - st.x);
+      let dth = th - thPrev; if (dth > Math.PI) dth -= 2 * Math.PI; else if (dth < -Math.PI) dth += 2 * Math.PI;
+      swept += dth; thPrev = th;
+      if (performance.now() - t0 < 8000) requestAnimationFrame(tick);
+      else res({ rMin, rMax, swept, nan,
+        L1: s.m * (s.x * s.vy - s.y * s.vx) + st.m * (st.x * st.vy - st.y * st.vx), L0,
+        state: d.game.state });
+    };
+    requestAnimationFrame(tick);
+  }));
+  !orbit.nan && orbit.state === 'PLAY' && orbit.rMin > 1200 - 25 && orbit.rMax < 1200 + 25
+    ? ok('8 s of real rAF: the scripted hull stays bound at r ≈ 1200 m', `r ∈ [${orbit.rMin.toFixed(1)}, ${orbit.rMax.toFixed(1)}] m`)
+    : bad('orbit broke in the browser', JSON.stringify(orbit));
+  orbit.swept > 0.2 && orbit.swept < 0.6
+    ? ok('the velocity vector rotates — it is going around, not drifting off', `swept ${orbit.swept.toFixed(3)} rad in 8 s (0.34 expected @ 116 s period)`)
+    : bad('no angular progress', String(orbit.swept));
+  Math.abs(orbit.L1 / orbit.L0 - 1) < 1e-3
+    ? ok('L about the primary holds across browser frames', `drift ${(100 * Math.abs(orbit.L1 / orbit.L0 - 1)).toFixed(5)}%`)
+    : bad('L drifted in the browser', String(orbit.L1 / orbit.L0));
+
+  const gravClean = gravProblems.filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p));
+  gravClean.length === 0 ? ok('gravity session throws no console errors', gravProblems.length ? `${gravProblems.length} autoplay-only notice(s) ignored` : 'clean console') : bad('gravity console problems', gravClean.slice(0, 4).join(' | '));
+  await grav.screenshot({ path: path.join(SHOTS, 'c2-system-orbit.png') });
+  await grav.close();
 
   console.log(`\n\x1b[1m${fail === 0 ? '\x1b[32m' : '\x1b[31m'}${pass} passed, ${fail} failed\x1b[0m  \x1b[90m(screenshots in previews/)\x1b[0m\n`);
   await browser.close();

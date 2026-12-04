@@ -32,7 +32,11 @@ class Body {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     this.a += this.av * dt;
-    wrapPoint(this);
+    /* Torus fiction or open chart, decided per body: SYSTEM-mode bodies
+       carry openIntegrate (world.includeBody), and the unbounded chart
+       (DESIGN §3.1) must never fold through wrapPoint. ARENA never sets
+       the flag — the classic wrap is untouched.                          */
+    if (!this.openIntegrate) wrapPoint(this);
   }
 }
 
@@ -127,6 +131,28 @@ class Ship extends Body {
   }
 }
 
+/* @region 12b:star — Star — the primary as a real momentum-carrying Body */
+/* ==========================================================================
+   STAR — the SYSTEM-mode primary. A real Body with mass and inertia: a
+   one-way fixed star fails 5 of the first 13 physics assertions (DESIGN
+   §10.1) because every kick against it would delete momentum. Gravity
+   (band 22) and the solver treat it like anything else; equal and opposite
+   is a property of the pairwise math, not of this class.                  */
+class Star extends Body {
+  constructor(x, y) {
+    super(x, y);
+    this.kind = 'star';
+    this.r = CFG.STAR_R;
+    const rM = this.r * CFG.PX_PER_M;
+    /* M* is the dial that SETS the system: μ* = G_eff·M* = 6.5e6 m³/s²,
+       DESIGN §4.1 rule 1 (M* = mu/G_eff). A dwarf primary, not a sun —
+       §4.2's whole playability argument hangs on that number.            */
+    this.setMass(CFG.STAR_M);
+    this.setInertia(0.4 * this.m * rM * rM);
+    this.av = 0;                                        // non-spinning by boot
+  }
+}
+
 /* @region 13:bullet — Bullet — Galilean muzzle velocity, recoil on the gun */
 /* ==========================================================================
    BULLET — a 3 kg penetrator. Muzzle velocity is relative to the ship, so
@@ -197,4 +223,4 @@ function chunk(x, y, vx, vy, len, life, color) {
   sparks.push({ x, y, vx, vy, len, life, max: life, a: rnd(TAU), av: rnd(-8, 8), color });
 }
 
-export { Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings, puff, ring, chunk, TIER_R, TIER_HP };
+export { Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings, puff, ring, chunk, TIER_R, TIER_HP };

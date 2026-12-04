@@ -3,9 +3,9 @@
 > Read me first. I am the only file that says "what now." Updated by each
 > closing chat in its closing commit. Contract: `docs/DEV-PROCESS.md`.
 
-Updated: 2026-12-03 (rev 4) · branch `system-mode` · tree clean after closing commit
+Updated: 2026-12-04 (rev 5) · branch `system-mode` · tree clean after closing commit
 
-## Phase: **0b complete — MODE + SYSTEM camera landed. Phase 1 (star as Body + gravity) is NEXT**
+## Phase: **1 complete — star as a real Body + softened gravity landed (`src/gravity.js`, band 22). Phase 2 (Δv/propellant + gun-as-rocket + instruments) is NEXT**
 
 | done | milestone |
 |---|---|
@@ -16,15 +16,16 @@ Updated: 2026-12-03 (rev 4) · branch `system-mode` · tree clean after closing 
 | ✅ | **0a** — seeded mulberry32 PRNG, `#seed=NNNN` pin, determinism assertions (`b60dc60`) |
 | ✅ | hosting pivot recorded — static http(s), ARCH option B permanent (`0b59458`) |
 | ✅ | **0-S** — `game.js` → 9 ES modules in `src/`, `dev/imports.js`, `dev/serve.js` (`30ec8f6`, tag `phase-0s-done`) |
-| ✅ | **0b** — `MODE` selector + band-05 camera (`src/05-camera.js`); viewport struct cut into `view.js`; 10 modules (this commit, tag `phase-0b-done`) |
+| ✅ | **0b** — `MODE` selector + band-05 camera (`src/05-camera.js`); viewport struct cut into `view.js`; 10 modules (tag `phase-0b-done`) |
+| ✅ | **1** — star as a real `Body` + Plummer-softened N-body gravity (`src/gravity.js`, band 22); equal/opposite reaction, raw deltas, open-chart SYSTEM boot; 11 modules (this commit, tag `phase-1-done`) |
 
 Remaining phases (authoritative table: DESIGN §11):
 
 - [x] **0a** — seeded PRNG + determinism assertion ← done 2026-12-03
 - [x] **0-S** — physical split into `src/*.js` + static server ← done 2026-12-03
 - [x] **0b** — `MODE` selector + camera pan/zoom in `src/05-camera.js` (band 05) + viewport-struct cut ← done 2026-12-03
-- [ ] **1** — star as `Body`, softened kick + equal/opposite reaction, raw deltas (band 22 → `src/gravity.js`) ← **NEXT**
-- [ ] **2** — Δv/propellant, gun-as-rocket, instrument cluster
+- [x] **1** — star as `Body`, softened kick + equal/opposite reaction, raw deltas (band 22 → `src/gravity.js`) ← done 2026-12-04
+- [ ] **2** — Δv/propellant, gun-as-rocket, instrument cluster ← **NEXT**
 - [ ] **3** — `34:sysformat` validator → `32:gen` generator → rails → warp (`sysformat.js`, `gen.js`, `rails.js`, `warp.js`)
 - [ ] **4** — instruments + noise + logbook + goals 7.1–7.4 (`instruments.js`, band 44)
 - [ ] **5** — massive ejecta β, cascade, Roche ring, spin fission
@@ -63,55 +64,108 @@ Remaining phases (authoritative table: DESIGN §11):
   frozen ARENA pixels are frame-stable, survive a clobbered camera, and
   move the moment SYSTEM allows the same pan.
 
+## What 1 actually built
+
+- **`src/gravity.js` (band 22)** — `gravityConfig/applyGravity/potentialEnergy/
+  angularMomentum/circSpeed/softLen`. A pairwise Plummer force pass:
+  `a = μ·r/(r²+R*²)^{3/2}`, `R* = r_A+r_B` per pair, so the field is finite
+  at contact and never divides by a raw `r`. Every impulse is applied ± to
+  the pair (Σp of any isolated set is a machine-precision invariant) and is
+  central (ΣL exact about any origin). It takes the body list as an
+  ARGUMENT, so no band-20/30 edge is needed; `imports.js` now *proves* the
+  band-22 DAG: gravity imports only cfg, and `step.js` is its only importer
+  (main.js re-exports it for the harness — entry module exempt). Called
+  from `step()` right after control forces, before the broadphase.
+- **CFG dials** — `G: 0` (ARENA stays gravity-off; the classic field is
+  untouched by construction), `G_SYS: 6.5e-6`, `G_SCALE: 1e6` → `G_eff =
+  6.5`, so `μ* = G_eff·M* = 6.5e6 m³/s²` exactly (DESIGN §4.1 rule 1 /
+  §4.2). `STAR_M: 1.0e6` kg (a dwarf primary, not a sun), `STAR_R: 500`,
+  `SHIP_ORBIT_R: 1200`, `SYS_BOOT_ZOOM: 0.3`, `G_CUT_F: 2` (ARENA cutoff
+  < min(W,H)/2, only live when G > 0).
+- **Star as a Body** — `Star extends Body` (band 12b, `bodies.js`): real
+  mass/inertia/invM, non-static. `world.star` is the slot (ARENA leaves it
+  null, so `collect()` and gravity skip it). The solver gained a star
+  contact branch that applies the arcade rule verbatim (bullets die on it,
+  hulls get hurt, rocks fracture) but never damages the primary — the
+  reaction is carried by the pairwise math, not special-cased.
+- **Open chart (DESIGN §3.1)** — SYSTEM bodies carry `openIntegrate`; the
+  per-body contract (NOT an exclusion flag) is honoured in `Body.integrate`,
+  `testPair`, `fracture` spawn, and bullet spawn: no `wrapPoint` fold, raw
+  deltas instead of `wrapDelta`. ARENA never sets it, so the torus is
+  byte-unchanged. `world.includeBody` (exists && !dead) is the one predicate
+  the broadphase and gravity share — and Phase 3's lost-body cull seam.
+- **SYSTEM boot (`spawnSystem`)** — primary at origin + hull on a *circular*
+  Plummer orbit (v_c uses the pair softening R+hull, so e≈0). Rocks wait
+  for Phase 3's generator: ARENA-mass rocks (2e9 kg) outweigh M*=1e6 kg
+  2000×, so scripted orbiting rocks would chase each other, not the
+  primary — the disk-≤3%-of-M* rule (§4.1 #4) is what makes them fit.
+  Camera boots at the barycentre, zoom 0.3 (primary+hull in one frame).
+- **`cap`-trim merge (DESIGN §10.2 rule 6)** — with gravity ON, BODY_CAP
+  overflow is accreted (mass+momentum transfer) into the primary/heaviest
+  rock instead of `splice`-deleting it; ARENA (G=0) keeps the old puff.
+- **Determinism** — ARENA replay hashes reproduce **9847ffe8 / 2ec95536**
+  byte-identical to the 0b ledger (the Phase-1 promise: gravity is a
+  no-op for the classic field). SYSTEM replays byte-identical under a
+  pinned seed; the boot scene is seed-independent until Phase 3 spends the
+  seed on the generator (asserted as a tripwire).
+- **Harness** — `dev/physics-test.js` §14 (17 new assertions, 76 total),
+  `dev/browser-test.js` §12 (9 new, 96 total). The suites measure the
+  *shipped* pass through `__drift.gravity`, never a re-roll of the math.
+
 ## Deviations from plan
 
-- **0b's prompt expected `#touch`-style coexistence; it was broken pre-0b**
-  for any comma-combination (`#seed=1,#touch` silently failed) for the same
-  literal-`#` reason. Fixed in the parser rather than papered over — the
-  prompt's own rule 3 demanded the three coexist.
-- **The pixel-unchanged assertion is in-page, not golden-file.** Measured
-  (probe): a frozen frame is byte-stable *within* a page across frames and
-  across fresh launches **only as the first page**; a second page in one
-  browser process can render a subtly different frame. A cross-process
-  golden would flake; an in-page compare cannot, and the cross-commit
-  claim lives in the probe's recorded numbers instead of a binary.
-- **The HUD clock is now frozen by the probes too** — its tenths digit is
-  wall-clock luck across separate loads (worth 61 px / delta 87 when it
-  disagrees); inside one page it is constant, so the suite never sees it.
-- **`updateCameraInput(dt)` lives in `state.js`, not `main.js`** — input
-  owns the pointer; band 05 owns the math; the loop calls one function.
-  `__drift` exposes `mode` + `camera` instead of a camera-reset verb: the
-  harness asserts on state, and ARENA's re-pin is self-healing.
-- **ZOOM_MIN 0.05 / ZOOM_MAX 8, EDGE_PX 28, EDGE_SPEED 1600, ZOOM_STEP 1.15**
-  are placeholder dials in CFG (render-path constants, sim-invisible). The
-  DESIGN §2 "40 px/km at full zoom-out" target gets its real calibration
-  when Phase 1 defines the system's spatial scale.
-- ARCH §5's shipped file map + §8.2 updated to match (10 modules; viewport
-  edge cut). `dev/imports.js`: 19 assertions (module count, band-05 rule,
-  harness surface +2 names).
+- **1's §10.2 energy threshold, measured not asserted blindly.** DESIGN
+  asks 1e-12 gravity-off / ~1e-2 gravity-on. Gravity-on total-energy drift
+  is bounded-Euler, not monotonic — so §14 measures the *band* (max−min)
+  over ~1.5 periods, not an endpoint diff (an endpoint compare phase-
+  cancels and lies). Measured E band **0.145%** over 300 s (< 1% ✓); KE
+  alone swings 70.2%, which is exactly why the PE term is the checkable
+  quantity. §14 also drops the old gravity-off endpoint compare in favour
+  of momentum/L invariants, since G=0 makes PE a no-op there.
+- **Flyby asserted at the bookkeeping floor, not 1e-12.** DESIGN asks 1e-12
+  relative on the pair; the isolated {ship,rock} flyby lands **1.2e-14**
+  relative (Σ|Δp| cancels to 8e-10 kg·m/s against 6.8e4 of real Δp) —
+  better than asked, but the *pair* isolation is required: leaving the
+  primary in-world makes the hull↔rock "gain/loss" swamped by star terms
+  (the §10.2 1e-12 is a two-body claim). Also corrected: a gravity assist
+  conserves |v| at infinity (ε), it does not speed you up — the assertion
+  now checks vector rotation + ε-conservation, which correct physics passes.
+- **Star mass is a dial (1e6 kg), not density×volume.** FORMAT's real
+  material structure lands in Phase 3; §4.1 rule 1 (M*=μ/G_eff) is the
+  constraint that makes the *playable* system, so STAR_M is set directly
+  and STAR_RHO was dropped. A 500 m softening radius with a 1e6 kg mass is
+  a dwarf primary, consistent with §4.2's 80 m/s @ 1 km intuition.
+- **`#mode=system` boot zoom is a boot policy, not a fixed 1.0.** The 0b
+  camera assertion expected scale→1.0 after a zoom round-trip; Phase 1
+  boots SYSTEM at 0.3 (STATUS 0b open thread), so the honest claim is now
+  "a matching notch out returns scale to its *pre-zoom* value" (reversible
+  to 1e-9), not "to 1.0".
+- **Phone §9 flake root-caused and fixed at the source (bonus).** The open
+  thread guessed the wrap seam; measured (DIAG) the real cause is the
+  killer rock being deflected by a big sibling in the churned 6-rock phone
+  field (y drifted 86→16, vx bled 420→150, so it whiffed). Fix: isolate
+  the killer (clear siblings) + wrap-safe side selection, AND pin the phone
+  seed for reproducibility — deterministic now, independent of seed luck.
+- **ARCH §5's shipped file map is now 11 modules** (gravity.js band 22);
+  `dev/imports.js` 19→21 assertions (module count +2, band-22 rule, sole-
+  importer rule, harness surface +9 names).
 
 ## Open threads
 
-- **Pre-existing test flake, not 0b-caused:** browser §9 "phone ship never
-  died" failed 1 run in ~6 (seed-sensitive: the phone page boots unpinned,
-  and the death-slam offset `s.x + r.r + s.r + 90` can straddle the wrap
-  seam on the 390 px phone world, so `wrapDelta` flips the rock's
-  approach). Cheap fix for a future chat: pin a `#seed=` on the phone page
-  in `browser-test.js` (or place the rock via wrap-safe math).
-- Touch free-look: SYSTEM mode on a phone currently steers but cannot
-  pan/zoom (thumbs own the pads; two-finger gestures unassigned). DESIGN §12.6
-  already flags the mobile layout problem; decide the gesture map with
-  Phase 2's instrument HUD.
-- Camera is not yet *used* by SYSTEM play meaningfully — no system to look
-  at yet. Phase 1 should decide the follow-cam policy (ship-chase vs free
-  look default, warp-to-ship key) as part of landing gravity.
-- Cross-browser: ESM/http verified in Chromium only. Re-check
-  Firefox/Safari at deploy time (wheel `deltaMode`, `letterSpacing`,
-  pointer-capture all behave slightly differently).
-- `DECLARED_UPBANDED` (5) can still shrink toward 0: the `sfx` trio is the
-  bulk — a band-80 registry or getter would kill three edges.
+- **Follow-cam policy deferred (this chat).** Phase 1's prompt asked to
+  *decide* ship-chase vs free-look; the honest answer is that the camera
+  already works (0b) and gravity doesn't change that. Phase 2 should pick
+  the default when the instrument HUD lands — a SYSTEM follow/lock toggle
+  (key) is the obvious first cut. Boot is free-look centered on the bary.
+- SYSTEM has no rocks yet (boot is primary + hull). That is intentional
+  (disk-mass rule, see above); the seeded generator (Phase 3, `gen.js`)
+  is what fills the chart, and Phase 1's seed-independence tripwire flips
+  the day it lands.
+- Cross-browser: ESM/http verified in Chromium only (unchanged). Re-check
+  Firefox/Safari at deploy time.
+- `DECLARED_UPBANDED` (5) can still shrink: the `sfx` trio is the bulk.
 - Seed-only replay ≠ save file yet: needs the input sequence + fixed audio
-  state (unchanged from 0a/0-S notes).
+  state (unchanged from 0a/0-S).
 - FORMAT §10 questions — decide in Phase 3 (manifest cap, moon depth,
   prediction arcs).
 - Evidence scripts in `docs/evidence/` patch the old single `game.js`;
@@ -119,60 +173,73 @@ Remaining phases (authoritative table: DESIGN §11):
 
 ## Last verified green @ this closing commit (HEAD after push)
 
-`imports 19/19 · physics 56/56 · browser 87/87` — camera never touched the
-sim: replay hashes reproduce exactly (`20261203 → 9847ffe8`,
-`987654321 → 2ec95536`), and the ARENA frame itself is pixel-identical to
-`phase-0s-done` (probe: 0/921,600 px). Both modes verified playing via the
-static host (`node dev/serve.js`): ARENA scale stays 1.0 under wheel/drag;
-SYSTEM `#seed=42,#mode=system` boots SYSTEM, wheel → 1.15 anchored at the
-cursor, middle-drag/edge pan move the view, PAUSE gates input, 0 console
-errors. §11 also pins the band-05 contract: ARENA swallows every camera
-input and re-pins a clobbered transform.
+`imports 21/21 · physics 76/76 · browser 96/96`. Gravity is a no-op for
+ARENA: replay hashes reproduce exactly (`20261203 → 9847ffe8`,
+`987654321 → 2ec95536`). Physics §14 (measured, not claimed): L drift
+**0.0000%** over 300 s @ 1.2 km; flyby pair ΣΔp **1.2e-14** relative with
+ε conserved to 1e-3; Cavendish μ recovered **0.004%** worst at 4
+separations; total-energy band **0.145%** (< 1%) where KE alone swings
+70.2%; equal/opposite star recoil to **1e-12**. Browser §12: the primary
+boots as a Body, μ* = 6.500e6, camera boots scale 0.3 pan (0,0) harness-
+visible, and 8 s of *real rAF* keeps the scripted hull bound at r ∈
+[1200.0, 1200.1] m with L drift 0.00000%. Module total 2300/2400.
 
-## NEXT-PROMPT → Phase 1 (paste into a fresh conversation)
+## NEXT-PROMPT → Phase 2 (paste into a fresh conversation)
 
-> **DRIFT Phase 1 — star as a real Body + gravity, `src/gravity.js` (band 22).**
-> Engine = 10 ES modules (`cfg 00-02 · 05-camera · bodies 10-14 · solver 20 ·
-> world 30 · state 40-50 · step 60 · view 70-71 · audio 80 · main 90-91`),
-> contract enforced by `node dev/imports.js` (19 assertions; run it after
-> every step). Deliverable per DESIGN §11: **star as a `Body`, softened
-> kick + equal-and-opposite reaction, raw deltas** — proves **L drift
-> 0.0000%** at 400/1000/2000 m (measured in docs/evidence pre-split).
-> Rules: (1) new file `src/gravity.js`, band 22, imported ONLY by
-> `src/step.js` (band 60) — gravity is a force pass, called from `step()`
-> *before* broadphase; ARENA default keeps `CFG.G = 0` semantics (grep the
-> CFG block; there is no G constant yet — add `G: 0` + a `G_SCALE`-style
-> dial to CFG with a comment that ARENA stays gravity-off unless enabled);
-> (2) softening: Plummer `μ/(r² + R*²)^{3/2}` — never divide by raw `r`;
-> System-mode gravity uses RAW deltas (no `wrapDelta`), the wrap seam stays
-> an ARENA-only fiction; (3) the star is a `Body` subclass in `bodies.js`
-> (band 10) with real mass — kicks must be equal/opposite (DESIGN §10.1:
-> a one-way fixed star fails 5 of the first 13 physics assertions;
-> momentum relative error must land ~2e-14); (4) `dev/physics-test.js`
-> `bodies()` helper MUST include `star` or the momentum tests fail even
-> when the physics is right; `energy()` becomes `KE + Σ −G m_i m_j / r`
-> with threshold `1e-12` gravity-off / `~1e-2` gravity-on (semi-implicit
-> Euler drift, measured 0.16–0.5% over 12 periods); (5) new physics
-> assertions from DESIGN §10.2: L drift < 0.1% over 300 s on a 1 km
-> circular orbit (open world), flyby momentum 1e-12 relative, Cavendish μ
-> recovery within 1% at 4 separations; (6) `BODY_CAP` trimming DELETES
-> mass — if gravity ever runs in Arena, merge instead of splice (DESIGN
-> §10.2); (7) determinism: ARENA replay hashes `9847ffe8`/`2ec95536` and
-> 56/56 physics stay green; browser 87+/87+ with ≥1 new SYSTEM assertion
-> (a ship on a scripted 1 km orbit stays bound; camera state harness-
-> visible). Exit: all three suites green, STATUS.md updated (checkbox,
-> deviations, NEXT-PROMPT Phase 2 = Δv/propellant + gun-as-rocket +
-> instrument cluster, band 44 groundwork), one commit, push, tag
-> `phase-1-done`. Bonus cleanup while in `dev/browser-test.js`: pin the
-> phone page's seed (see the §9 flake open thread).
+> **DRIFT Phase 2 — Δv/propellant + gun-as-rocket + instrument cluster.**
+> Engine = 11 ES modules (`cfg 00-02 · 05-camera 05 · bodies 10-14 · solver
+> 20 · gravity 22 · world 30 · state 40-50 · step 60 · view 70-71 · audio
+> 80 · main 90-91`), DAG + harness surface enforced by `node dev/imports.js`
+> (21 assertions; run after every edit). `docs/STATUS.md` is the state
+> ledger; `docs/DRIFT-SYSTEM-DESIGN.md` §5 (propulsion/Δv) and §8.2
+> (instruments) are the spec. Deliverable per DESIGN §11: **Δv/propellant,
+> gun-as-rocket, HUD instrument cluster** — proves the equivalence-principle
+> readout (accelerometer reads 0.00 g coasting at any depth, 27 g on burn)
+> and that ~1300 m/s of Δv is enough to have fun. Rules: (1) Δv is a
+> *budget* spent by both the main engine and the gun (§5: Isp 84 s, 9.52
+> m/s Δv per round — recoil is already modelled, so the gun is a rocket by
+> momentum, book it as Δv not "rounds"); tank ~130 kg = half the hull mass;
+> recommended budget ~1300 m/s (§5). (2) New state lives on `game`/`ship`
+> (property writes, not foreign `let`) — band 40 owns the ledger; a new
+> band-44 `instruments.js` (imported by view/state only) reads physics,
+> never mutates it (ARCH §4 rule 3). (3) The accelerometer must be a real
+> derived quantity — proper acceleration = |non-gravitational force|/m, so
+> it reads 0 in free fall (gravity is not a force you feel) and full g on
+> thrust; assert this in physics-test with a gravity-on coast (use the
+> band-22 pass you now have). (4) ARENA must stay byte-unchanged: Δv/instruments
+> are SYSTEM-gated the way gravity is; the ARENA replay hashes 9847ffe8/
+> 2ec95536 and the 52→76 physics suite stay green. (5) New physics
+> assertions from DESIGN §7 (goals 7.1–7.4 groundwork) + §8.2: Δv ledger
+> conserved (tank + spent = budget), gun round costs 9.52 m/s, Tsiolkovsky
+> within a few % for the engine, accelerometer 0 g coast / burn g correct.
+> (6) HUD: cluster is instrument furniture (band 71); respect the touch
+> thumb-band lift already in `drawHUD` (`TOUCH.on`) and keep the HUD
+> pixel-stable probes honest. Exit: all three suites green (imports 21+,
+> physics 76+, browser 96+ with a SYSTEM Δv/instrument assertion),
+> STATUS.md updated (checkbox, deviations, NEXT-PROMPT Phase 3 = rails +
+> seeded gen + warp: `sysformat.js`/`gen.js`/`rails.js`/`warp.js`, band
+> 32/34, which flips the seed-independence tripwire), one commit, push,
+> tag `phase-2-done`. Groundwork note: band 44 (`instruments.js`) is new
+> real estate — add it to `imports.js` EXPECTED + band map + harness list.
 
-## (archived) NEXT-PROMPT → Phase 0b — done, this commit
+## (archived) NEXT-PROMPT → Phase 1 — done, this commit
+
+> Star as a real `Body` + Plummer-softened gravity in `src/gravity.js`
+> (band 22, step-only import, cfg-only imports), ARENA `G=0` semantics, raw
+> deltas in SYSTEM, equal/opposite reaction, `bodies()` includes the star,
+> `energy()` = KE + Σ Plummer PE, §10.2 assertions (L drift, flyby, Cavendish),
+> cap-merge under gravity, ≥1 new SYSTEM browser assertion, phone-seed pin.
+> All delivered; deltas above (energy band, flyby isolation + assist
+> honesty, star-mass dial, boot-zoom reversibility, phone-flake root cause).
+
+## (archived) NEXT-PROMPT → Phase 0b — done, `f34eeee`
 
 > MODE selector + camera pan/zoom in `src/05-camera.js` (band 05, cfg-only
 > imports, `imports.js`-enforced), `#seed=N,#mode=system,#touch` coexist,
 > wheel/edge/middle-drag behind `game.mode === 'SYSTEM'`, viewport struct
 > cut into `view.js`, ARENA pixel-unchanged, replay hashes green. All
-> delivered; deltas above.
+> delivered; deltas in the 0b rev-4 ledger (parser literal-`#` fix, in-page
+> pixel probe, frozen HUD clock, updateCameraInput-in-state, dials).
 
 ## (archived) NEXT-PROMPT → Phase 0-S — done, `30ec8f6`
 

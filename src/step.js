@@ -4,6 +4,7 @@
 import { TAU, CFG, rnd, lerp, clamp, wrapPI } from './cfg.js';
 import { Particle, Bullet, PAL, particles, sparks, rings, puff } from './bodies.js';
 import { world, broadphase } from './world.js';
+import { gravityConfig, applyGravity } from './gravity.js';
 import { contacts, resetContacts, contactCount, testPair, solveContact, projectPositions, noteImpact } from './solver.js';
 import { game, keys, nextField } from './state.js';
 import { sfx } from './audio.js';
@@ -87,6 +88,7 @@ function step(dt) {
       const j = CFG.BULLET_SPEED * (ship.m * CFG.BULLET_M) / (ship.m + CFG.BULLET_M);
       const b = new Bullet(bx, by,
         ship.vx + nx2 * (j / CFG.BULLET_M), ship.vy + ny2 * (j / CFG.BULLET_M));
+      if (game.mode === 'SYSTEM') b.openIntegrate = true;   // open chart (DESIGN §3.1)
       world.bullets.push(b);
       ship.vx -= nx2 * (j / ship.m); ship.vy -= ny2 * (j / ship.m);
       ship.av -= 0.06;
@@ -109,9 +111,18 @@ function step(dt) {
     b.trail.push({ x: b.x, y: b.y });
   }
 
+  /* ---- gravity (band 22): the pairwise force pass ------------------------
+     Runs before the broadphase, after the control forces: every pair gets
+     its equal-and-opposite impulse once per step, and the contacts then
+     resolve against the gravitationally updated velocities. ARENA default
+     G = 0 returns early — the classic replay hashes are gravity-proof by
+     construction, and SYSTEM bodies never see wrapDelta here.           */
+  const gcfg = gravityConfig(game.mode);
+
   /* ---- broadphase: every unordered pair, exactly once ------------------ */
   resetContacts();
   const bodies = broadphase.collect();
+  if (gcfg.on) applyGravity(bodies, dt, gcfg.G, gcfg.cutoff2, gcfg.wrap);
   const nB = bodies.length;
   for (let i = 0; i < nB; i++) {
     const A = bodies[i];
@@ -138,9 +149,24 @@ function step(dt) {
   /* ---- cleanup -------------------------------------------------------- */
   for (let i = world.bullets.length - 1; i >= 0; i--) if (world.bullets[i].dead) world.bullets.splice(i, 1);
   for (let i = world.rocks.length - 1; i >= 0; i--) if (world.rocks[i].dead) world.rocks.splice(i, 1);
-  if (world.rocks.length > CFG.BODY_CAP) world.rocks.splice(CFG.BODY_CAP).forEach(r => {
-    puff(r.x, r.y, 14, 160, 0.5, 1.6, PAL.am, true);
-  });
+  /* Cap trimming. ARENA (gravity off) puffs the tail away — the arcade
+     rule, pixels unchanged. With gravity ON that splice silently deletes
+     MASS and breaks every conservation claim (DESIGN §10.2), so the
+     overflow is instead accreted into the primary (or the heaviest rock
+     if none): mass and momentum transfer, nothing vanishes.            */
+  if (world.rocks.length > CFG.BODY_CAP) {
+    const over = world.rocks.splice(CFG.BODY_CAP);
+    if (gcfg.on) {
+      let sink = world.star;
+      if (!sink) for (const r of world.rocks) if (!sink || r.m > sink.m) sink = r;
+      if (sink) for (const r of over) {
+        const m = sink.m + r.m;
+        sink.vx = (sink.m * sink.vx + r.m * r.vx) / m;
+        sink.vy = (sink.m * sink.vy + r.m * r.vy) / m;
+        sink.setMass(m);
+      }
+    } else over.forEach(r => puff(r.x, r.y, 14, 160, 0.5, 1.6, PAL.am, true));
+  }
 
   /* ---- effects -------------------------------------------------------- */
   for (let i = particles.length - 1; i >= 0; i--) { const p = particles[i]; p.step(dt); if (p.life <= 0) particles.splice(i, 1); }
@@ -155,8 +181,9 @@ function step(dt) {
   game.shake *= Math.exp(-6 * dt);
   game.flash = Math.max(0, game.flash - dt * 2.6);
 
-  /* ---- field cleared -------------------------------------------------- */
-  if (game.state === 'PLAY' && !game.sandbox && world.rocks.length === 0 && ship && !ship.dead) nextField();
+  /* ---- field cleared: the ARENA arcade rule. SYSTEM is the open chart
+     (DESIGN §3.1) — no fields, so the primary is never cleared away.   */
+  if (game.mode !== 'SYSTEM' && game.state === 'PLAY' && !game.sandbox && world.rocks.length === 0 && ship && !ship.dead) nextField();
 }
 
 export { step };

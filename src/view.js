@@ -74,6 +74,21 @@ const stars = {
   }
 };
 
+function drawStar(vp, st) {
+  const ctx = vp.ctx;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(st.x, st.y, st.r * 0.1, st.x, st.y, st.r * 2.4);
+  g.addColorStop(0, 'rgba(255,246,214,0.95)');
+  g.addColorStop(0.42, 'rgba(255,196,96,0.55)');
+  g.addColorStop(1, 'rgba(255,140,60,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(st.x, st.y, st.r * 2.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fff7df';
+  ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
 function drawRock(vp, r) {
   const ctx = vp.ctx;
   const n = r.vx0.length;
@@ -241,9 +256,13 @@ function render(vp, now) {
   for (let y = Math.ceil(tl.y / step) * step; y < br.y; y += step) { ctx.moveTo(0, y); ctx.lineTo(W.w, y); }
   ctx.stroke();
 
-  // world border: the periodic seam
-  ctx.strokeStyle = 'rgba(95,242,255,0.14)'; ctx.lineWidth = 1;
-  ctx.strokeRect(0.5, 0.5, W.w - 1, W.h - 1);
+  /* World border: the periodic seam. It is a property of the torus, so
+     SYSTEM (open chart, DESIGN §3.1) must not draw a wall that physics
+     does not have; ARENA pixels are unchanged.                          */
+  if (arena) {
+    ctx.strokeStyle = 'rgba(95,242,255,0.14)'; ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, W.w - 1, W.h - 1);
+  }
 
   // smoke (behind)
   ctx.save();
@@ -254,6 +273,10 @@ function render(vp, now) {
     ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (2.4 - t * 1.2), 0, TAU); ctx.fill();
   }
   ctx.restore();
+
+  // primary: the SYSTEM-mode star (band 12b). ARENA world.star is null —
+  // the classic frame never executes a line of this branch.
+  if (world.star) drawStar(vp, world.star);
 
   // rocks
   for (const r of world.rocks) drawRock(vp, r);
@@ -338,7 +361,7 @@ function drawHUD(vp, now) {
   const mm = Math.floor(t / 60), ss = (t % 60).toFixed(1).padStart(4, '0');
   text(ctx, 'FIELD ' + String(game.field).padStart(2, '0'), W.w - pad, 34, PAL.am, 14, 700, 'right', 3, 8);
   text(ctx, mm + ':' + ss, W.w - pad, 54, 'rgba(207,233,242,0.85)', 13, 600, 'right', 2);
-  text(ctx, 'BODIES ' + (world.rocks.length + world.bullets.length + (s ? 1 : 0)) + '  ROCKS ' + world.rocks.length,
+  text(ctx, 'BODIES ' + (world.rocks.length + world.bullets.length + (s ? 1 : 0) + (world.star ? 1 : 0)) + '  ROCKS ' + world.rocks.length,
     W.w - pad, 72, 'rgba(109,135,148,0.85)', 10, 600, 'right', 2);
 
   if (s) {
@@ -398,7 +421,8 @@ function drawHUD(vp, now) {
   if (game.telemetry && game.state !== 'TITLE') {
     const rows = [];
     const bodies = [];
-    if (world.ship) bodies.push(world.ship);
+    if (world.star) bodies.push(world.star);   // the primary outranks everything
+    if (world.ship) bodies.push(world.ship);   // on the mass board
     for (const r of world.rocks) bodies.push(r);
     for (const b of world.bullets) bodies.push(b);
     bodies.sort((a, b) => b.m - a.m);
@@ -407,7 +431,7 @@ function drawHUD(vp, now) {
     rows.push('p = ' + fmt(Math.abs(bodies.reduce((acc, b) => acc + b.m * b.vx, 0))) + ' kg\u00b7m/s   \u03a3KE = ' + fmt(totalKE) + ' J');
     for (let i = 0; i < Math.min(5, bodies.length); i++) {
       const b = bodies[i];
-      const tag = b.kind === 'rock' ? 'ROCK' + b.tier : b.kind.toUpperCase();
+      const tag = b.kind === 'rock' ? 'ROCK' + b.tier : b.kind === 'star' ? 'PRIMARY' : b.kind.toUpperCase();
       rows.push('#' + String(b.id % 1000).padStart(3, '0') + ' ' + tag.padEnd(6) +
         ' m ' + fmt(b.m).padStart(8) + '  v ' + b.speed().toFixed(0).padStart(4) +
         '  \u03c9 ' + b.av.toFixed(2).padStart(6));

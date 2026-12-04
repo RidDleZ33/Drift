@@ -29,8 +29,15 @@ function contactCount() { return contactN; }
    the pair twice for the same bounce, and every impact then injects energy
    instead of dissipating it — the bug this whole solver exists to avoid.     */
 function testPair(A, B) {
-  const dx = wrapDelta(B.x - A.x, W.w);
-  const dy = wrapDelta(B.y - A.y, W.h);
+  /* The wrap seam is an ARENA fiction (DESIGN §3.1): a pair on the open
+     chart measures the raw delta — the same geometry the band-22 gravity
+     pass uses, so contact and gravity never disagree about where the
+     other body is. The flag rides the body (world.includeBody / Body.
+     integrate), so no band-20→22 edge is needed: ARENA bodies never
+     carry it and keep the torus distance exactly as before.            */
+  const open = A.openIntegrate || B.openIntegrate;
+  const dx = open ? B.x - A.x : wrapDelta(B.x - A.x, W.w);
+  const dy = open ? B.y - A.y : wrapDelta(B.y - A.y, W.h);
   const rr = A.r + B.r;
   const d2 = dx * dx + dy * dy;
   if (d2 > rr * rr) return false;
@@ -134,8 +141,10 @@ function projectPositions(c) {
   const k = A.invM + B.invM;
   if (k <= 0) return;
   const corr = (slop * CFG.POS_STIFFNESS) / k;
-  if (!A.static) { A.x -= c.nx * corr * A.invM; A.y -= c.ny * corr * A.invM; wrapPoint(A); }
-  if (!B.static) { B.x += c.nx * corr * B.invM; B.y += c.ny * corr * B.invM; wrapPoint(B); }
+  /* Open-chart bodies (SYSTEM, DESIGN §3.1) skip the torus fold — the
+     same integrate contract as Body.integrate / world.includeBody.    */
+  if (!A.static) { A.x -= c.nx * corr * A.invM; A.y -= c.ny * corr * A.invM; if (!A.openIntegrate) wrapPoint(A); }
+  if (!B.static) { B.x += c.nx * corr * B.invM; B.y += c.ny * corr * B.invM; if (!B.openIntegrate) wrapPoint(B); }
   c.pen -= slop * CFG.POS_STIFFNESS;
 }
 
@@ -151,6 +160,31 @@ function onImpact(A, B, closing, px, py, nx, ny) {
   const E = 0.5 * mu * closing * closing;
   const spec = E / mu;                       // = 0.5 v_n^2 : mass-independent
   const power = clamp(closing / 900, 0, 1.6);
+
+  /* ---- primary (kind 'star'): a real body, so the arcade rule "bullets
+     and hulls die on contact, rocks survive" applies to it verbatim.
+     A star takes no fracture and no hull damage; it simply does not get
+     hurt, and the star itself never dies.                                */
+  if (A.kind === 'star' || B.kind === 'star') {
+    const star = A.kind === 'star' ? A : B;
+    const other = star === A ? B : A;
+    if (other.kind === 'bullet' && !other.dead) {
+      other.dead = true;
+      sfx.impact(power, other.kind);
+      ring(px, py, 2, 10 + power * 26, 0.28, PAL.cy, 1.6);
+      puff(px, py, 8 + (power * 14) | 0, 60 + power * 260, 0.35, 1.3, PAL.cy, true);
+      game.shake = Math.min(18, game.shake + 2 + power * 9);
+    } else if (other.kind === 'ship' && other.invuln <= 0 && closing > 40) {
+      hurtShip(other, closing);
+      game.shake = Math.min(22, game.shake + 3 + power * 12);
+      sfx.impact(power, 'hull');
+      ring(px, py, 3, 26 + power * 40, 0.35, PAL.mag, 2);
+      puff(px, py, 16, 120 + power * 260, 0.4, 1.4, PAL.mag, true);
+    } else if (other.kind === 'rock' && other.damage(spec * 0.9)) {
+      fracture(other, star === A ? -nx : nx, star === A ? -ny : ny);
+    }
+    return;
+  }
 
   // ---- bullet interactions
   const bullet = A.kind === 'bullet' ? A : B.kind === 'bullet' ? B : null;
@@ -250,11 +284,13 @@ function fracture(rock, nx, ny) {
   const spread = rock.r * 0.55;
   let pxs = 0, pys = 0;
   const kids = [];
+  const open = game.mode === 'SYSTEM';   // open chart: children keep raw coords (DESIGN §3.1)
   for (let i = 0; i < count; i++) {
     const off = (i - (count - 1) / 2) * spread;
     const jx = rock.x + tx * off + nx * rnd(-6, 6);
     const jy = rock.y + ty * off + ny * rnd(-6, 6);
-    const kid = new Rock(wrapX(jx), wrapY(jy), tier);
+    const kid = new Rock(open ? jx : wrapX(jx), open ? jy : wrapY(jy), tier);
+    if (open) kid.openIntegrate = true;
     const kick = rnd(70, 150) * (i % 2 ? 1 : -1);
     kid.vx = rock.vx + tx * kick + nx * rnd(20, 70);
     kid.vy = rock.vy + ty * kick + ny * rnd(20, 70);

@@ -15,8 +15,9 @@
 'use strict';
 
 import { CFG, W, canvas, ctx, SEED_PIN, HASH_PARAMS, reseed, getSeed } from './cfg.js';
-import { Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings } from './bodies.js';
-import { world, broadphase } from './world.js';
+import { Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings } from './bodies.js';
+import { world, broadphase, includeBody } from './world.js';
+import { gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen } from './gravity.js';
 import { contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture } from './solver.js';
 import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput } from './state.js';
 import { camera, reset as cameraReset } from './05-camera.js';
@@ -113,6 +114,13 @@ const __drift = {
   touch: TOUCH, keys, pressKey, pauseToggle, restartRun, toggleMute,
   get mode() { return game.mode; },
   camera,                                   // band 05: the harness asserts on its state
+  /* Phase 1: the gravity pass + the primary are harness-visible. The
+     physics/browser suites assert conservation through these, not
+     through hand-rolled copies of the same math.                       */
+  gravity: { config: gravityConfig, apply: applyGravity, potential: potentialEnergy,
+    angularMomentum, circSpeed, softLen },
+  get star() { return world.star; },
+  includeBody,
   get contactCount() { return contactCount(); },
   reseed, seedPin: SEED_PIN, get seed() { return getSeed(); },
 };
@@ -124,8 +132,10 @@ requestAnimationFrame(frame);
    from these exports instead of the old bare-name epilogue. */
 export {
   CFG, W, canvas, ctx, vp, SEED_PIN, HASH_PARAMS, reseed, getSeed,
-  Body, Rock, Ship, Bullet, Particle, PAL, particles, sparks, rings,
-  world, broadphase, contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture,
+  Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings,
+  world, broadphase, includeBody,
+  gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen,
+  contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture,
   game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute,
   resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput, camera,
   cameraReset,

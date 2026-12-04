@@ -4,7 +4,21 @@
 /* ==========================================================================
    WORLD
    ========================================================================== */
-const world = { rocks: [], bullets: [], ship: null };
+/* star: the SYSTEM-mode primary (band 12b). ARENA leaves it null, so
+   collect() and the gravity pass ignore it — the classic field is
+   untouched by construction.                                            */
+const world = { rocks: [], bullets: [], ship: null, star: null };
+
+/* The one predicate the broadphase and the gravity pass share for
+   "everything that moves". A body is included iff it exists and is not
+   dead. `openIntegrate` is NOT an exclusion flag — it is the integrate
+   contract (open chart, no wrapPoint; see Body.integrate and testPair).
+   This is also the DESIGN §10.2-#10 boundary hook: when Phase 3's
+   charted-ring cull removes a body it marks it dead/escapes it here, and
+   conservation claims stop covering it the moment it leaves the chart.  */
+function includeBody(b) {
+  return !!b && !b.dead;
+}
 
 /* Broadphase. With the body count capped at ~130 an exact O(n²) sweep is a
    few thousand distance tests per step — cheap, and, more importantly, it
@@ -15,11 +29,12 @@ const broadphase = {
   collect() {
     const l = this.list;
     l.length = 0;
-    if (world.ship) l.push(world.ship);
-    for (let i = 0; i < world.rocks.length; i++) l.push(world.rocks[i]);
-    for (let i = 0; i < world.bullets.length; i++) l.push(world.bullets[i]);
+    if (includeBody(world.star)) l.push(world.star);
+    if (includeBody(world.ship)) l.push(world.ship);
+    for (let i = 0; i < world.rocks.length; i++) if (includeBody(world.rocks[i])) l.push(world.rocks[i]);
+    for (let i = 0; i < world.bullets.length; i++) if (includeBody(world.bullets[i])) l.push(world.bullets[i]);
     return l;
   },
 };
 
-export { world, broadphase };
+export { world, broadphase, includeBody };

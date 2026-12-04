@@ -1,12 +1,77 @@
-# DRIFT // Newtonian Asteroids
+# DRIFT // Newtonian Asteroids + System Mode
 
 Asteroids, but nothing is scripted. Every rock on screen is a rigid body with
 mass, moment of inertia and momentum, and the ship is one too. Physics runs at a
 fixed 120 Hz and Newton does the acting.
 
+**Two modes, one engine.**
+
+- **ARENA** — the classic torus. Survive a room full of boulders. Gravity is off
+  by design (the wrap seam would destroy angular momentum). Byte-identical to
+  the original game.
+- **SYSTEM** — an open chart around a real primary. You are a survey vessel in a
+  1:1000-scale minor system. The universe is not told to you — you *measure* it.
+  Δv is the scarce resource. Every number has a real-world twin you can check.
+
 Play it on any static http(s) host — GitHub Pages, Netlify, or locally via
 `node dev/serve.js`. No build step, no bundler, no dependencies to install:
-plain ES modules served as-is.
+plain ES modules served as-is. Add `#mode=system` (or `#seed=123,#mode=system`)
+to boot straight into the system.
+
+## SYSTEM mode: real physics, real formulas, real measurements
+
+SYSTEM asks a different question than ARENA: *can you work out where you are?*
+
+The primary is a real `Body` (not a fixed attractor). Gravity is pairwise
+Plummer-softened:
+
+```
+a = μ · r / (r² + R*²)^(3/2)
+```
+
+`R* = r_A + r_B` per pair, so the field is finite at contact and never divides
+by a raw distance. Every impulse is equal-and-opposite, so Σp of any isolated
+set is a machine-precision invariant and angular momentum is exact about any
+origin. Measured: L drift **0.0000%** over 300 s; total-energy band **0.145%**
+where kinetic energy alone swings 70%.
+
+The scale is honest. Real `G × 1e6` makes a 68 m rock behave like a ~68 km
+asteroid (Dimorphos-class). Surface escape velocity matches the scaled body
+exactly. `mu* = 6.5e6 m³/s²` exactly. A circular orbit at 1.2 km has
+`v_circ ≈ 80 m/s` — comparable to the ship’s own speeds, so orbital maneuvering
+is *playable*. This is a dwarf-primary / fragment-disk system, not a star
+system, and that is the correct fiction.
+
+What you actually do (and what the instruments will soon show):
+
+- **Equivalence principle, made visible.** Accelerometer reads `0.00 g` while
+  coasting at any depth in the well, and `27 g` the moment you burn. Gravity
+  is not a force you feel.
+- **Δv is the score.** Main engine and gun both spend a real propellant budget
+  (~1300 m/s). The gun is already a rocket by momentum (3 kg @ 820 m/s =
+  9.52 m/s Δv per round, Isp 84 s). Tsiolkovsky is checkable.
+- **Measure the primary.** Time an orbit, fit `mu = 4π² a³ / T²`. Closer
+  orbits reveal the softening — a naive point-mass fit comes out low, which is
+  exactly how real gravity science discovers a body is extended.
+- **Cavendish in minutes.** Two rocks released at rest plunge together; timing
+  recovers their μ to a fraction of a percent. Same experiment Cavendish did,
+  now a game.
+- **Gravity assists that actually work.** A flyby of the near-static primary
+  is net-zero in its frame (|v| conserved at infinity). Real assists need a
+  *moving* donor. Slow-and-close is worth ~35× fast-and-far.
+- **Roche limit, spin barrier, Keplerian shear** — all real, all inside the
+  playable zone, all checkable against published values. A shredded rock
+  shears into a ring in ~10 s of differential orbit.
+
+The seed fully determines the system. Share a seed and you are exploring the
+exact same chart. Instruments carry noise; the logbook holds *your* fitted
+numbers; grading is against ground truth the simulation knows but never shows
+you. The math is the spectacle.
+
+See [`docs/DRIFT-SYSTEM-DESIGN.md`](docs/DRIFT-SYSTEM-DESIGN.md),
+[`docs/DRIFT-SPACE-PHYSICS-PLAN.md`](docs/DRIFT-SPACE-PHYSICS-PLAN.md), and
+[`docs/STATUS.md`](docs/STATUS.md) for the full picture. Phase 1 (star + gravity)
+is shipped; Phase 2 (Δv + instrument cluster) is next.
 
 ## Controls
 
@@ -20,6 +85,9 @@ plain ES modules served as-is.
 | `T` | toggle telemetry |
 | `B` | lab mode (no hull damage, no respawn) |
 | `Esc` | title |
+
+In SYSTEM, mouse wheel zooms, middle-drag pans, edge-glide pans. The camera
+is free-look centered on the barycentre at boot.
 
 ### On a phone
 
@@ -41,7 +109,7 @@ screen to launch, since there is no ENTER key on glass.
 
 Touch is not a second control system. Every pad writes into the same `keys`
 object `keydown`/`keyup` writes into, so the physics cannot tell a thumb from a
-key and all 56 physics assertions apply to either. Releases are routed by
+key and all physics assertions apply to either. Releases are routed by
 `pointerId` at window level, so a pad that gets hidden mid-hold — you crash
 under your own thumb — still releases its key instead of leaving the throttle
 stuck open for the next run.
@@ -58,7 +126,8 @@ Add `#touch` to the URL to force the overlay on a desktop browser.
   should get no lever arm from a graze.
 - **Momentum is conserved, so the ship pays for everything.** Firing kicks the
   hull backwards. A grazing hit spins you up. Thrusting dumps equal and opposite
-  momentum into exhaust particles.
+  momentum into exhaust particles. In SYSTEM the same law holds with the primary
+  in the set.
 - **Rock fracture is energetic, not random.** An impact only craters a rock when
   the specific energy ½μv² clears the strength threshold, where μ is the
   reduced mass. Fragments inherit the parent's mass rather than re-rolling a
@@ -70,13 +139,14 @@ Add `#touch` to the URL to force the overlay on a desktop browser.
 
 ```
 index.html        shell, HUD panels, touch overlay, styles
-src/              the engine, as 9 ES modules along the band DAG:
-                    cfg.js (00-02) · bodies.js (10-14) · solver.js (20) ·
-                    world.js (30) · state.js (40-50) · step.js (60) ·
-                    view.js (70-71) · audio.js (80) · main.js (90-91, boot)
+src/              the engine, as ES modules along the band DAG:
+                    cfg.js (00-02) · 05-camera.js (05) · bodies.js (10-14) ·
+                    solver.js (20) · gravity.js (22) · world.js (30) ·
+                    state.js (40-50) · step.js (60) · view.js (70-71) ·
+                    audio.js (80) · main.js (90-91, boot)
 docs/             design spec, physics plan, architecture, system format,
-                  STATUS.md (what's next — read first), DEV-PROCESS.md (how
-                  multi-session work is run)
+                  STATUS.md (what's next — read first), DRIFT-GAMIFICATION.md,
+                  DEV-PROCESS.md (how multi-session work is run)
 dev/              test harnesses (see below) + serve.js (static host)
 previews/         screenshots written by the browser test
 ```
@@ -95,33 +165,29 @@ All three run headless and exit non-zero on failure.
 
 ```bash
 node dev/imports.js         # module graph: band DAG, TDZ rules, no free names
-node dev/physics-test.js    # 56 assertions, each one a physical law (+determinism)
-node dev/browser-test.js    # 73 assertions in real Chrome over http
+node dev/physics-test.js    # 76 assertions, each one a physical law (+determinism)
+node dev/browser-test.js    # 96 assertions in real Chrome over http
 ```
 
 `physics-test.js` loads `src/main.js` (the whole graph) against a stubbed canvas/DOM and asserts
 conservation laws directly: momentum and energy bookkeeping, no runaway spin
 (a surface may never move faster than the impact that spun it), contacts solved
-once per pair, mass-conserving fragmentation, and a 90 s random-piloting soak.
+once per pair, mass-conserving fragmentation, gravity invariants in SYSTEM, and a
+90 s random-piloting soak. ARENA replay hashes are byte-identical to pre-gravity
+(9847ffe8 / 2ec95536).
 
 `browser-test.js` drives the real game in Chromium via `playwright-core` and
 checks what only a browser can: the rAF loop holds frame rate, input reaches the
 physics, the state machine transitions, DOM panels track state, resize is safe,
 and the console stays clean. Notably it measures the gun in isolation — parked
 hull, zero rotation — and verifies that muzzle speed relative to the recoiling
-gun is exact and that Σp_rounds = −p_hull.
+gun is exact and that Σp_rounds = −p_hull. SYSTEM sections confirm the primary
+boots as a Body, the circular orbit holds, and the camera behaves.
 
-Its last two sections cover the phone. A second 844×390 page loads with
-`#touch`, and pointer events go in through CDP with `pointerType:'touch'`, so
-the game sees what a handset actually sends. It asserts that every pad is
-hit-testable at its own centre, then holds each one and measures the physics
-response: throttle reaching 1.00, the gun cycling to `FIRE_CD`, retro
-slewing and then braking 260 → ~13 m/s, a thumb-drag across open space
-latching the starboard jet and swapping to port as it crosses centre. It also
-checks the two things multi-touch gets wrong in most implementations — lifting
-one thumb must not cut the other off, and no key may survive a crash or a trip
-back to the title. Then the desktop page asserts the overlay never mounted
-there at all. Screenshots land in `previews/m1..m4-*.png`.
+Its phone sections load a second 844×390 page with `#touch` and drive pointer
+events through CDP. Every pad is hit-testable; multi-touch does not cut the
+other thumb off; no key survives a crash or a trip back to the title.
+Screenshots land in `previews/`.
 
 Playwright browsers live outside the repo (`~/.cache/ms-playwright`). If
 `browser-test.js` cannot find one, `npm i playwright-core` and let it download.
@@ -130,5 +196,6 @@ Playwright browsers live outside the repo (`~/.cache/ms-playwright`). If
 
 All physics constants sit in one `CFG` block in `src/cfg.js`: thrust,
 torque, restitution, friction, bullet mass and muzzle speed, rock density and
-specific fracture energy. The readouts in the HUD are in real units (m/s, rad/s,
-J, kg·m/s) because the numbers are supposed to be checkable.
+specific fracture energy, and the SYSTEM dials (`G_SYS`, `STAR_M`, `STAR_R`,
+…). The readouts in the HUD are in real units (m/s, rad/s, J, kg·m/s)
+because the numbers are supposed to be checkable.

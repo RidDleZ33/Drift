@@ -573,9 +573,16 @@ Add, in order:
 | **4** | instruments + noise + logbook + grading; goals 7.1, 7.2, 7.3, 7.4 | a player can *measure* the system and be graded on it |
 | **5** | massive ejecta → β; cascade; Roche ring; spin fission | goals 7.5, 7.6, and the material system |
 | **6** | dust, storms-as-instrument-failure, free-falling lattice, CW arena | the aesthetic layer, safely last |
+| **7** | ship's computer Mk I: Lambert course plot, coast autopilot, encounters overlay (`computer.js`, band 45) | a plotted transfer that the §6.1 integrator confirms; Δv-feasibility honest (COMPUTER.md §5) |
+| **8** | social I: claims + naming rights + daily seed via thin BaaS client (`social.js`, band 46) | a first-to-measure claim survives reload and shows on another machine's same seed — offline-first, never an input to the sim (GAMIFICATION C2/C3) |
+| **9** | social II: presence, ghosts, seed chat | others visibly *out there*; ghosts are render-only and absent-network changes zero pixels (C2) |
+| **10** | ship classes (CFG presets: mass/Isp/noise/thrust) | different optimal paths on one seed; challenges stay class-normalized (C6) |
 
 Ship after phase 3 at the latest: that's the point where the game is a different game, and
-phases 4–5 are pure content on top of a proven core.
+phases 4–5 are pure content on top of a proven core. Phases 7–10 are the
+soft-ship layer — each optional-on-top by construction (offline-first, no
+physics writes); integration decisions and guardrails in
+[`DRIFT-GAMIFICATION.md`](DRIFT-GAMIFICATION.md) §7.
 
 ---
 

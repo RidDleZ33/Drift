@@ -177,6 +177,20 @@ Remaining phases (authoritative table: DESIGN §11):
   the panel framing for its cluster; P4 inherits scan = its own pipeline
   plus a button. §7.2's error table needs re-measurement against shipped
   softening (STAR_R=500) before SURVEY quotes numbers.
+- **Gamification doc integrated** (`DRIFT-GAMIFICATION.md` §7, 2026-12-05):
+  ladder extended **7 computer / 8 social-I claims+naming+daily-seed /
+  9 social-II presence / 10 ship classes** (DESIGN §11 authoritative; 0–6
+  unchanged). Decisions C1–C8 there: band 46 `social.js` (45 stays computer);
+  sim stays pure (seed,input,time) — social is output-only, offline-first is
+  a *tested* behavior; daily seed = f(UTC date), no backend needed; meta-
+  progression may unlock capability but never ranked-Δv budgets (C6); claims
+  keyed by anonymous device keypair (C7). BaaS = free-tier (Supabase-class),
+  frontend stays GitHub Pages — README's deploy line already holds this
+  honestly. **Phase 3 gen prompt must require stable body ids** (claims key
+  on them — C8). README audit of `c58963a`: two claims corrected to shipped
+  state (v_circ 80→~65 m/s Plummer-honest at boot radius; "seed fully
+  determines the system" now = determinism shipped, generator at P3); other
+  README numbers verified exact (μ*=6.5e6, L 0.0000%, E 0.145%/70%).
 
 ## Last verified green @ this closing commit (HEAD after push)
 

@@ -137,6 +137,8 @@ band 07   prng         seeded PRNG replacing rnd/rndi/pick                (Phase
 band 44   instruments  readouts + noise + logbook               (Phase 4)
 band 45   computer     OD fits + overlays + planner; writes only synthetic
                        ctrl demand — see DRIFT-COMPUTER.md        (Phase 4/7)
+band 46   social       claims/presence/chat client; network + UI writes only,
+                       never an input to the sim — GAMIFICATION C1–C3  (Phase 8–9)
 ```
 
 `camera` is band 05 rather than 70 so render can read it without a backward

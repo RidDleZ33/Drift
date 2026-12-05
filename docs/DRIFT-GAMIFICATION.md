@@ -92,4 +92,81 @@ All of this stays outside the conservation spine and the “discoverable, not de
 
 ---
 
-*Generated from design conversation 2026-12-04. Integrate into phase prompts and related docs (`STATUS.md`, `DRIFT-SYSTEM-DESIGN.md`, `DRIFT-COMPUTER.md`) as appropriate. The math remains the spectacle.*
+## 7. Integration outcome (architect chat, 2026-12-05)
+
+Integrated against shipped state at `phase-1-done` (11 modules, Phase 2 NEXT).
+The doc's own guardrails were verified rather than trusted: no ground-truth
+reads matches `DRIFT-COMPUTER.md` §0 verbatim; "no requirement to be online"
+and "ghosts never touch physics" are the load-bearing rules, promoted below.
+Corrections and decisions a phase-builder must not re-litigate:
+
+**C1 — Band.** The social client does **not** take band 45 (reserved for
+`computer.js`, ARCH band map). It is **`src/social.js`, band 46**:
+- reads: instrument/computer outputs + `game.seed` + grading events (forward
+  edges 44/45/40 → 46);
+- writes: network packets + panel UI state **only** — never sim state;
+- importers: `view.js`, `state.js`, `main.js` only; nothing in bands 10–60 may
+  import it. `imports.js` asserts exactly this when it lands.
+
+**C2 — Sim purity, the hard rule.** The simulation stays a pure function of
+(seed, input, time). Social data is an *output stream* of the sim, never an
+input to it: ghosts are interpolated render-path decoration (band 70), claims
+fire off grading events, chat never mutates anything. This is what keeps the
+determinism net (0a replay hashes) covering the social era for free.
+
+**C3 — Offline-first is a tested behavior, not a vibe.** If keys/origin/
+network are absent, zero network calls are attempted and the game is
+byte-identical to today. Browser suite gains a no-network assertion;
+`dev/stub.js` has no `fetch`, so `social.js` must guard its own existence
+checks at the module boundary, not per-call.
+
+**C4 — Ordering.** The doc's rollout is right in spirit but its step 1 has
+prerequisites: a claim needs a *measurement type* to claim (§7.1–7.4 =
+Phase 4) and a populated seed system (generator = Phase 3). So the ladder
+places: **P8 claims/naming/daily-seed** (first social phase, after P4's
+grading exists), **P9 presence** (ghosts + chat, on P8's plumbing),
+**P10 ship classes** (see C6). The BaaS client skeleton can be built and
+test-mocked any time after P4 without waiting on the social UX.
+
+**C5 — Daily seed needs no backend at all.** `seed = fn(UTC-date-string)` —
+every client derives the same number with zero requests; the optional static
+`seed-of-day.json` on Pages is only for featuring/claim-routing. The seed *is*
+the challenge code (§4.3), and GitHub Pages serves the one thing Pages is good
+at: static JSON.
+
+**C6 — Meta-progression vs challenge fairness (real tension, resolved).**
+"Better starting tanks" across seeds collides with same-seed Δv-efficiency
+leaderboards: a ranked challenge with unequal tanks ranks loadouts, not
+pilots. Rule: **meta-progression may unlock capability (noise floor, fit
+speed, computer authority — the COMPUTER.md ladder) but never the Δv budget
+used in ranked challenges.** If tank/engine upgrades land later, challenges
+rank *per class*, and the class config is part of the challenge key.
+
+**C7 — Identity without accounts.** Callsign in localStorage + an anonymous
+device keypair generated on first run; claim rows are signed by the public
+key (callsign is display, not authority). No email, no auth table; migration
+to real auth later is additive. Spoofing a display name costs nothing, so
+the schema should key `claims` on the device key from day one.
+
+**C8 — Generator requirement (rides along to Phase 3).** Claims key on
+`body_id`, so the Phase 3 generator must emit **stable body ids** — derived
+deterministically from seed + placement index, invariant across peers and
+replays. One line in the gen prompt when it's written; cheap now, expensive
+to retrofit after claims exist.
+
+**Answers to §5 (open questions):** band 46 per C1; panel placement — claim
+toast rides the existing notification tier above the HUD with the TOUCH
+thumb-band rule (0b), "On this seed" is a fourth view of the computer panel
+(NAV/ENCOUNTERS/SURVEY/**CREW**), names render as body-label decorations; daily
+seed per C5; callsign per C7; ghost packet v1 = pos + vel + callsign + last
+named discovery, 1 Hz, render-only.
+
+**Phase ladder (authoritative copy: DESIGN §11):** 0–6 unchanged — the social
+layer is post-spine content and does not reorder the physics plan. Added:
+**7** computer Mk I (course plot + coast autopilot + encounters), **8**
+social I — claims/naming/daily seed, **9** social II — presence/chat/ghosts,
+**10** ship classes (class-normalized challenges, C6). Soft-ship boundary
+stays "after Phase 3": social phases are optional-on-top by construction.
+
+*Original footer: generated from design conversation 2026-12-04; integration
+performed 2026-12-05 against `phase-1-done`. The math remains the spectacle.*

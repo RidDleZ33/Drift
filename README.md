@@ -37,9 +37,12 @@ where kinetic energy alone swings 70%.
 
 The scale is honest. Real `G × 1e6` makes a 68 m rock behave like a ~68 km
 asteroid (Dimorphos-class). Surface escape velocity matches the scaled body
-exactly. `mu* = 6.5e6 m³/s²` exactly. A circular orbit at 1.2 km has
-`v_circ ≈ 80 m/s` — comparable to the ship’s own speeds, so orbital maneuvering
-is *playable*. This is a dwarf-primary / fragment-disk system, not a star
+exactly. `mu* = 6.5e6 m³/s²` exactly. The boot orbit at 1.2 km runs
+**~65 m/s** — the honest Plummer-softened figure from shipped code
+(unsuppressed point-mass would say 73.6; the softening is a real ~12%
+reduction at that radius, which is §7.2's discoverability in action). Either
+way it's comparable to the ship's own speeds, so orbital maneuvering is
+*playable*. This is a dwarf-primary / fragment-disk system, not a star
 system, and that is the correct fiction.
 
 What you actually do (and what the instruments will soon show):
@@ -63,10 +66,12 @@ What you actually do (and what the instruments will soon show):
   playable zone, all checkable against published values. A shredded rock
   shears into a ring in ~10 s of differential orbit.
 
-The seed fully determines the system. Share a seed and you are exploring the
-exact same chart. Instruments carry noise; the logbook holds *your* fitted
-numbers; grading is against ground truth the simulation knows but never shows
-you. The math is the spectacle.
+The determinism machinery is shipped and hashed: the same seed replays
+byte-identically (verified since 0a). The generator that unfolds a seed into a
+whole chart lands with Phase 3 — from then on, sharing a seed means exploring
+the exact same system. Instruments will carry noise; the logbook will hold
+*your* fitted numbers; grading is against ground truth the simulation knows but
+never shows you. The math is the spectacle.
 
 See [`docs/DRIFT-SYSTEM-DESIGN.md`](docs/DRIFT-SYSTEM-DESIGN.md),
 [`docs/DRIFT-SPACE-PHYSICS-PLAN.md`](docs/DRIFT-SPACE-PHYSICS-PLAN.md), and

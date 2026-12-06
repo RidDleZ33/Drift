@@ -19,6 +19,12 @@ function step(dt) {
 
   /* ---- ship control: forces and torques, not teleporting ---------------- */
   if (ship && !ship.dead) {
+    /* Accelerometer substrate: the velocity snapshot at the top of the
+       step. The band-44 readout differences (v − pv)/dt against the
+       band-22 field to get proper acceleration — so the snapshot must
+       precede every velocity change this step makes (control, gravity,
+       contacts). Property write on the ship; no foreign let (ARCH §4). */
+    ship.pvx = ship.vx; ship.pvy = ship.vy;
     ship.invuln = Math.max(0, ship.invuln - dt);
     ship.fireCd = Math.max(0, ship.fireCd - dt);
     ship.flash = Math.max(0, ship.flash - dt * 3);
@@ -50,13 +56,40 @@ function step(dt) {
       ship.av -= ship.av * CFG.SPIN_DAMP * dt;
       ship.av = clamp(ship.av, -CFG.SPIN_MAX, CFG.SPIN_MAX);
     }
+    /* Δv/propellant enforcement (DESIGN §5, SYSTEM only — ARENA avail =
+       Infinity short-circuits the clamp, so the classic arithmetic is
+       byte-identical and the replay hashes hold). The wallet is
+       min(dvLeft, ve·tank): the budget (§5.2's recommended ~1300 m/s)
+       binds before the 130 kg tank's 1496 m/s, by design — the tank is
+       the physical body, the wallet is the game's score. A demand
+       bigger than the wallet buys exactly what is left (a fractional
+       final burn, no negative fuel). Propellant mass drains Tsiolkovsky-
+       coupled: dv = ve·ln(m₀/m) in rate form → dm = dv·m/ve, so a logged
+       burn and the ship's own mass both check out (asserted in physics
+       §15). Fuel sits at the centre of mass, so inertia stays.         */
+    let avail = Infinity;
+    if (game.mode === 'SYSTEM') {
+      /* Physical tank bound, exact: remaining propellant \u0394v is ve\u00b7ln(m/m_dry)
+         (Tsiolkovsky inverted), not ve\u00b7tank — the linear proxy overstates
+         a full tank 188\u00d7. m > dry whenever tank > 0, so the log is > 0.  */
+      avail = Math.min(ship.dvLeft, CFG.ENGINE_VE * Math.log(ship.m / CFG.SHIP_DRY));
+      const need = CFG.THRUST * throttle * dt;
+      throttle = need > avail ? (avail > 0 ? throttle * avail / need : 0) : throttle;
+    }
     ship.throttle = throttle;
 
     if (throttle > 0) {
       const ax = Math.cos(ship.a) * CFG.THRUST * throttle;
       const ay = Math.sin(ship.a) * CFG.THRUST * throttle;
       ship.vx += ax * dt; ship.vy += ay * dt;
-      ship.dv += CFG.THRUST * throttle * dt;
+      const dvStep = CFG.THRUST * throttle * dt;
+      ship.dv += dvStep;
+      if (game.mode === 'SYSTEM') {
+        ship.dvLeft = Math.max(0, ship.dvLeft - dvStep);
+        const dm = Math.min(ship.tank, dvStep * ship.m / CFG.ENGINE_VE);
+        ship.tank = Math.max(0, ship.tank - dm);
+        ship.setMass(ship.m - dm);
+      }
       game.lastDv = ship.dv;
       // exhaust: momentum dumped into the other direction
       const bx = ship.x - Math.cos(ship.a) * 19, by = ship.y - Math.sin(ship.a) * 19;
@@ -76,7 +109,13 @@ function step(dt) {
 
     /* fire: muzzle velocity is ADDITIVE with ship velocity, and the shot
        takes momentum from the hull (recoil).                             */
-    if (keys.fire && ship.fireCd <= 0 && world.bullets.length < CFG.MAX_BULLETS) {
+    /* The gun is already a rocket (DESIGN §5.1): the recoil below is real
+       momentum, so the ONLY new thing is booking it against the Δv wallet
+       — j/m of actual recoil, not "rounds". Empty wallet, no trigger in
+       SYSTEM; ARENA keeps unlimited arcade ammo. Ammo mass is NOT tank
+       propellant (hardpoint rounds; §5.1: nothing new to build).        */
+    if (keys.fire && ship.fireCd <= 0 && world.bullets.length < CFG.MAX_BULLETS &&
+        (game.mode !== 'SYSTEM' || ship.dvLeft > 0)) {
       ship.fireCd = CFG.FIRE_CD;
       const nx2 = Math.cos(ship.a), ny2 = Math.sin(ship.a);
       const bx = ship.x + nx2 * 21, by = ship.y + ny2 * 21;
@@ -90,7 +129,10 @@ function step(dt) {
         ship.vx + nx2 * (j / CFG.BULLET_M), ship.vy + ny2 * (j / CFG.BULLET_M));
       if (game.mode === 'SYSTEM') b.openIntegrate = true;   // open chart (DESIGN §3.1)
       world.bullets.push(b);
-      ship.vx -= nx2 * (j / ship.m); ship.vy -= ny2 * (j / ship.m);
+      const dvShot = j / ship.m;                 // the round's real Δv cost
+      ship.vx -= nx2 * dvShot; ship.vy -= ny2 * dvShot;
+      ship.dv += dvShot;
+      if (game.mode === 'SYSTEM') ship.dvLeft = Math.max(0, ship.dvLeft - dvShot);
       ship.av -= 0.06;
       game.flash = Math.min(1, game.flash + 0.05);
       puff(bx, by, 4, 90, 0.18, 1.1, PAL.cy, true);

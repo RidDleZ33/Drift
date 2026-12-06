@@ -87,6 +87,28 @@ function angularMomentum(list) {
   return l;
 }
 
+/* The acceleration field at a point, from the SAME softened kernel the
+   force pass applies: a = Σ μᵢ·Δr / (Δr² + R*²)^{3/2}, the list arriving
+   as an argument (same no-band-30-edge discipline as applyGravity). The
+   band-44 accelerometer subtracts exactly this from the velocity delta,
+   and the equivalence-principle readout is only honest because the field
+   it removes is the field the sim actually applies (DESIGN §6: 0.00 g
+   coasting at any depth).                                               */
+function localField(list, x, y, G, wrap, rTest) {
+  let fx = 0, fy = 0;
+  for (const b of list) {
+    let dx = b.x - x, dy = b.y - y;
+    if (wrap) { dx = wrapDelta(dx, W.w); dy = wrapDelta(dy, W.h); }
+    const d2 = dx * dx + dy * dy;
+    const R = b.r + (rTest || 0);   // the PAIR softening length — identical
+                                    // to applyGravity's, or the residual
+                                    // accelerometer reads the difference
+    const s = G * b.m / Math.pow(d2 + R * R, 1.5);
+    fx += dx * s; fy += dy * s;
+  }
+  return { x: fx, y: fy };
+}
+
 /* Circular speed at radius r around a primary of μ = G_eff·m in the
    Plummer field: v² = μ·r² / (r² + R*²)^{3/2}. Production boot
    (state.js spawnSystem) inlines the same formula on purpose; the
@@ -97,4 +119,4 @@ function circSpeed(mu, r, Rsoft) {
   return Math.sqrt(mu * r * r / (s * Math.sqrt(s)));
 }
 
-export { gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen };
+export { gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen, localField };

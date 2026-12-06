@@ -123,6 +123,21 @@ const CFG = {
   SYS_BOOT_ZOOM: 0.3,      // SYSTEM boot zoom: primary + hull in one frame
   G_CUT_F: 2,              // ARENA interaction cutoff = F × min(W,H)/2 (DESIGN §10.1), only when G > 0
 
+  /* ---- Propulsion & Δv (DESIGN §5). SYSTEM-only enforcement — ARENA is
+     the arcade field and never spends (the G = 0 pattern). Budget first:
+     §5.2 recommends ~1300 m/s, a hair under the hydrazine figure, so the
+     gun's Δv (§5.1: the recoil you already feel) is discovered margin.
+     ENGINE_VE = Isp·g₀ = 220 s × 9.80665 (the §5.2 table's 2158 m/s, one
+     sig-fig honest). SHIP_DRY + TANK_M = 130 + 130 = 260 kg = the hull
+     mass exactly: the tank IS half the ship (§5.2). Proper-accel readout
+     divides by g₀.                                                       */
+  DV_BUDGET: 1300,         // m/s — total Δv wallet (engine + gun, SYSTEM)
+  TANK_M: 130,             // kg — hydrazine propellant mass
+  SHIP_DRY: 130,           // kg — dry hull; dry + tank = Ship mass (260)
+  ENGINE_VE: 2157.46,      // m/s exhaust velocity (Isp 220 s, DESIGN §5.2)
+  G0: 9.80665,             // m/s² — standard gravity, the g in every readout
+  TIDAL_L: 17,             // m — hull length scale for the tidal readout (§6)
+
   /* SYSTEM-mode camera (band 05). Render-path only — the sim never reads
      these, so replay hashes are camera-independent by construction.       */
   ZOOM_MIN: 0.05,         // 1/20 — the whole system (Phase 1 scale)

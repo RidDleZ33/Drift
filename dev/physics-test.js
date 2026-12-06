@@ -579,6 +579,173 @@ ok(H(S1) === H(S3), 'SYSTEM boot scene is seed-independent until Phase 3’s gen
 const A1 = replay('#seed=20261203'), A2 = replay('#seed=987654321');
 ok(H(A1) === '9847ffe8' && H(A2) === '2ec95536', 'ARENA replay hashes byte-identical to the 0b ledger',
   '20261203 → ' + H(A1) + ' · 987654321 → ' + H(A2) + ' (expected 9847ffe8 / 2ec95536)');
+
+/* ==================== 15. Δv wallet + instruments (Phase 2, DESIGN §5–§6) */
+head('15. \u0394v wallet — engine and gun spend a real budget; the accelerometer tells the truth');
+/* Enforcement is SYSTEM-gated exactly like gravity, so §1–13 stayed
+   byte-identical (the pinned hashes above are the proof). This section
+   measures the wallet, the tank, the gun's real recoil price, and the
+   equivalence-principle readout — all through the shipped modules
+   (T.properAccel / T.roundDv / T.orbitState), never re-rolls.           */
+resetWorld();
+world.rocks.length = 0;
+const shp = world.ship;
+shp.invuln = 1e9;
+ok(shp.dv === 0 && shp.dvLeft === CFG.DV_BUDGET && shp.tank === CFG.TANK_M,
+  'the hull boots with a full wallet and a full tank',
+  '\u0394v 0 spent · ' + shp.dvLeft + ' m/s left · ' + shp.tank + ' kg propellant');
+ok(CFG.SHIP_DRY + CFG.TANK_M === 260 && shp.m === 260,
+  'dry + tank = the 260 kg hull exactly (\u00a75.2: the tank IS half the ship)',
+  CFG.SHIP_DRY + ' + ' + CFG.TANK_M + ' = ' + shp.m + ' kg');
+
+/* The gun is already a rocket (\u00a75.1): the booked cost must equal the
+   hull's ACTUAL recoil \u0394v, not a HUD fiction. Isolated from the star
+   (world.star aside for one step) so the recoil read is uncontaminated. */
+world.star = null;
+shp.x = 20000; shp.y = 0; shp.vx = 0; shp.vy = 0; shp.av = 0; shp.a = 0;
+shp.fireCd = 0; world.bullets.length = 0;
+const gx0 = shp.vx, gd0 = shp.dv, gl0 = shp.dvLeft;
+setKeys({ fire: true }); step(CFG.DT); setKeys({});
+const gunCost = shp.dv - gd0;
+ok(Math.abs(gunCost - CFG.BULLET_SPEED * CFG.BULLET_M / (260 + CFG.BULLET_M)) < 1e-9,
+  'one round costs the hull real recoil \u0394v = u\u00b7mB/(m+mB) = 9.354 m/s (\u00a75.1; DESIGN\u2019s 9.52 was the rounded nominal)',
+  'booked ' + gunCost.toFixed(6) + ' m/s \u00b7 shipped roundDv ' + T.roundDv(shp).toFixed(6));
+/* The one term the books do not own: the hull is attracted to its own
+   bullet by the band-22 pass (\u03bc_B = G_eff\u00b73 kg at ~35 m \u2192 a\u00b7dt \u2248 1.2\u00d710\u207b\u2074
+   m/s, measured). Booked \u2212 |measured \u0394v| must land in [0, 1e-3] — the
+   bullet's pull, positive by sign (the shot flies forward, drags the
+   hull after it). A HUD-fabricated cost would miss by the full 9.35.   */
+const residual = gunCost - Math.abs(shp.vx - gx0);
+ok(residual >= 0 && residual < 1e-3 && Math.abs(gl0 - shp.dvLeft - gunCost) < 1e-12,
+  'the price IS the physics: booked \u2212 |measured recoil| = the bullet\u2019s own gravity pull, wallet mirrors to 1e-12',
+  'residual ' + residual.toExponential(2) + ' m/s = G_eff\u00b7m_B\u00b7d/(d\u00b2+R\u00b2)^{3/2}\u00b7dt (\u00b5_B ' + (CFG.G_SYS * CFG.G_SCALE * CFG.BULLET_M).toExponential(1) + ') \u00b7 \u0394wallet ' + (gl0 - shp.dvLeft).toFixed(6));
+/* Empty wallet, no trigger; the last fractional round still flies (full
+   recoil, wallet floors at zero — a round you can't fully afford is
+   still a round Newton charges you for).                                */
+shp.dvLeft = 0; shp.fireCd = 0; world.bullets.length = 0;
+setKeys({ fire: true }); step(CFG.DT); setKeys({});
+ok(world.bullets.length === 0, 'an empty wallet cannot shoot: the gun is \u0394v, not free momentum', '0 rounds out of an empty tank');
+shp.dvLeft = 4; shp.fireCd = 0;
+setKeys({ fire: true }); step(CFG.DT); setKeys({});
+ok(world.bullets.length === 1 && shp.dvLeft === 0, 'the last fractional round still flies: full recoil, wallet floors at zero',
+  '4 m/s left \u2192 round costs ' + gunCost.toFixed(2) + ' \u2192 wallet 0');
+star.x = 0; star.y = 0; star.vx = 0; star.vy = 0;   // \u00a714 left it Cavendish-drifted
+world.star = star;                          // primary back on duty
+
+/* The accelerometer (DESIGN \u00a76): proper acceleration = |\u0394v_measured \u2212
+   field|/dt. Coasting DEEP in the well reads zero — gravity is not a
+   force you feel — and the burn reads the engine, exactly.               */
+shp.dvLeft = CFG.DV_BUDGET; shp.dv = 0; shp.setMass(260); shp.tank = CFG.TANK_M;
+shp.x = 700; shp.y = 0; shp.vx = 0; shp.av = 0;
+shp.vy = G22.circSpeed(muStar, 700, G22.softLen(star, shp));
+step(CFG.DT);
+const deepG = T.localG(bodies(), shp.x, shp.y, 'SYSTEM', shp.r);
+const accCoast = T.properAccel(shp, bodies(), 'SYSTEM');
+ok(accCoast.g < 1e-3,
+  'accelerometer reads 0 g coasting deep in the well — gravity is not a force you feel',
+  'r = 700 m where local g = ' + deepG.g.toFixed(2) + ' g, yet ACC = ' + accCoast.g.toExponential(1) + ' g');
+shp.x = 12000; shp.y = 0; shp.vy = G22.circSpeed(muStar, 12000, G22.softLen(star, shp)); shp.vx = 0;
+step(CFG.DT);
+const accFar = T.properAccel(shp, bodies(), 'SYSTEM');
+ok(accFar.g < 1e-3,
+  '\u2026and at any depth: 0 g coasting at 12 km too (equivalence principle, not altitude)',
+  'ACC = ' + accFar.g.toExponential(1) + ' g');
+setKeys({ up: true });
+step(CFG.DT);
+const accBurn = T.properAccel(shp, bodies(), 'SYSTEM');
+setKeys({});
+ok(Math.abs(accBurn.g - CFG.THRUST / CFG.G0) < 0.02,
+  'the same instrument reads 27.02 g the instant you burn (THRUST/g\u2080)',
+  'ACC = ' + accBurn.g.toFixed(2) + ' g (expect ' + (CFG.THRUST / CFG.G0).toFixed(2) + ') \u00b7 local ' + deepG.g.toFixed(2) + ' g fully cancelled');
+
+/* Orbital energy: \u03b5 = v\u00b2/2 + \u03a3U with the shipped softening. On the boot
+   orbit it reads BOUND, and v_esc = \u221a(\u22122U) matches the closed-form
+   Plummer escape speed.                                                 */
+resetWorld();
+world.rocks.length = 0;
+const orb = T.orbitState(world.ship, bodies(), 'SYSTEM');
+const rBoot = Math.hypot(world.ship.x - star.x, world.ship.y - star.y);
+const uPl = -(CFG.G_SYS * CFG.G_SCALE * star.m) / Math.hypot(rBoot, G22.softLen(star, world.ship));
+const vEscPl = Math.sqrt(-2 * uPl);
+ok(orb.bound && Math.abs(orb.vesc - vEscPl) / vEscPl < 1e-12 && world.ship.speed() < orb.vesc,
+  '\u03b5 reads BOUND on the boot orbit; v_esc = \u221a(\u22122U) matches the Plummer closed form',
+  '\u03b5 = ' + orb.eps.toFixed(1) + ' J/kg \u00b7 v_esc ' + orb.vesc.toFixed(1) + ' vs hull ' + world.ship.speed().toFixed(1) + ' m/s @ r ' + rBoot.toFixed(0) + ' m');
+
+/* Ledger conservation under real piloting: while the wallet is positive
+   every debit is mirrored exactly (dv + dvLeft = budget, float-exact).
+   The only allowed deviation is the designed one: a round fired with
+   less than its cost left still flies at full recoil and floors the
+   wallet — one round of overshoot, never more.                          */
+resetWorld();                              // fresh hull: the orbit test ship is spent
+world.rocks.length = 0;
+const shp2 = world.ship; shp2.invuln = 1e9;
+let devMin = 0, devMax = 0;
+for (let i = 0; i < 3600; i++) {
+  if (i % 7 === 0) setKeys({ up: (i >> 6) & 1, down: (i >> 9) & 1, fire: (i >> 4) & 1 });
+  step(CFG.DT);
+  const dev = shp2.dv + shp2.dvLeft - CFG.DV_BUDGET;
+  if (dev < devMin) devMin = dev; if (dev > devMax) devMax = dev;
+}
+setKeys({});
+ok(devMin > -1e-9 && devMax < T.roundDv(shp2) + 1e-9 && shp2.dv > 100,
+  'wallet conserved: \u0394v spent + \u0394v left = 1300 through 30 s of thrust, retro and gunfire',
+  '\u03a3 deviation \u2208 [' + devMin.toExponential(1) + ', ' + devMax.toFixed(3) + '] m/s (bound: one fractional round = ' + T.roundDv(shp2).toFixed(2) + ') \u00b7 spent ' + shp2.dv.toFixed(1) + ' \u00b7 left ' + shp2.dvLeft.toFixed(1));
+
+/* Tsiolkovsky, checkable (\u00a75.2): drain the wallet on one continuous
+   burn; the logged \u0394v must reproduce ve\u00b7ln(m\u2080/m) — and the wallet
+   (1300) must run dry BEFORE the tank (1496), by design.                */
+shp2.dv = 0; shp2.dvLeft = CFG.DV_BUDGET; shp2.tank = CFG.TANK_M; shp2.setMass(260);
+shp2.x = 30000; shp2.y = 0; shp2.vx = 0; shp2.vy = 0; shp2.av = 0; shp2.a = 0;
+setKeys({ up: true });
+for (let i = 0; i < 1200 && shp2.dvLeft > 0; i++) step(CFG.DT);
+setKeys({});
+const dvTsiolk = CFG.ENGINE_VE * Math.log(260 / shp2.m);
+ok(Math.abs(dvTsiolk / shp2.dv - 1) < 0.005,
+  'Tsiolkovsky checks out: ve\u00b7ln(m\u2080/m) reproduces the logged \u0394v within 0.5%',
+  'spent ' + shp2.dv.toFixed(1) + ' m/s \u00b7 rocket eq says ' + dvTsiolk.toFixed(1) + ' \u00b7 m ' + shp2.m.toFixed(2) + ' kg (tank ' + shp2.tank.toFixed(2) + ' left)');
+ok(shp2.dvLeft <= 1e-9 && shp2.tank > 5,
+  'the wallet runs dry before the tank \u2014 \u00a75.2 margin design: the gun \u0394v is discovered extra',
+  'wallet 0 with ' + shp2.tank.toFixed(1) + ' kg of propellant (' + (CFG.ENGINE_VE * Math.log(shp2.m / CFG.SHIP_DRY)).toFixed(0) + ' m/s ve\u00b7ln(m/m_dry)) still in the lines');
+const dvFrozen = shp2.dv;
+setKeys({ up: true });
+for (let i = 0; i < 10; i++) step(CFG.DT);
+setKeys({});
+ok(shp2.dv === dvFrozen, 'an empty wallet cannot burn: the engine dies at zero, not below', 'no negative fuel');
+/* The tank is the physical ceiling (wallet overridden): propellant gone
+   mid-budget kills the engine even though the game says "fly".          */
+shp2.dvLeft = 1e5; shp2.tank = 1; shp2.setMass(CFG.SHIP_DRY + 1);
+shp2.vx = 0; shp2.vy = 0;
+setKeys({ up: true });
+for (let i = 0; i < 240; i++) step(CFG.DT);
+setKeys({});
+ok(shp2.tank === 0 && Math.abs(shp2.m - CFG.SHIP_DRY) < 1e-12 && shp2.dvLeft > 1e4,
+  'the tank outranks the wallet: propellant gone mid-budget, the engine still dies',
+  'tank 0 \u00b7 dry ' + shp2.m.toFixed(1) + ' kg \u00b7 wallet had ' + shp2.dvLeft.toFixed(0) + ' m/s of paper left');
+
+/* Readouts never mutate: ARCH \u00a74 rule 3 made mechanical. Snap the ship,
+   run the whole cluster, snap again — byte-identical.                  */
+resetWorld();
+world.rocks.length = 0; world.ship.invuln = 1e9;
+const snap = () => JSON.stringify(['x', 'y', 'vx', 'vy', 'a', 'av', 'm', 'dv', 'dvLeft', 'tank', 'hull'].map(k => world.ship[k]));
+const sBefore = snap();
+T.readouts(world.ship, bodies(), 'SYSTEM'); T.properAccel(world.ship, bodies(), 'SYSTEM');
+const sAfter = snap();
+ok(sBefore === sAfter, 'instruments observe, never mutate — the cluster cannot touch physics',
+  'ship state identical before/after the full cluster read');
+
+/* ARENA inertness, measured (the byte-promise in wallet form): five
+   seconds of thrust and gunfire in the classic field spends nothing.   */
+game.mode = 'ARENA';
+resetWorld();
+const ash = world.ship;
+ash.invuln = 1e9;
+setKeys({ up: true, fire: true });
+for (let i = 0; i < 600; i++) step(CFG.DT);
+setKeys({});
+ok(ash.dvLeft === CFG.DV_BUDGET && ash.tank === CFG.TANK_M && ash.m === 260 && ash.dv > 265 * 4,
+  'ARENA never spends: wallet, tank, mass untouched after 5 s of thrust + gunfire (arcade unlimited)',
+  'dv ' + ash.dv.toFixed(0) + ' logged \u00b7 wallet still ' + ash.dvLeft + ' \u00b7 tank still ' + ash.tank + ' kg');
+
 game.mode = 'ARENA';   // leave the process the way we found it
 
 /* ============================================================ summary        */

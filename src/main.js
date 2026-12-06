@@ -17,11 +17,12 @@
 import { CFG, W, canvas, ctx, SEED_PIN, HASH_PARAMS, reseed, getSeed } from './cfg.js';
 import { Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings } from './bodies.js';
 import { world, broadphase, includeBody } from './world.js';
-import { gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen } from './gravity.js';
+import { gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen, localField } from './gravity.js';
 import { contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture } from './solver.js';
 import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput } from './state.js';
 import { camera, reset as cameraReset } from './05-camera.js';
 import { step } from './step.js';
+import { properAccel, localG, orbitState, tidal, roundDv, readouts } from './instruments.js';
 import { resize as resizeVp, stars, render as viewRender, drawHUD as viewDrawHUD } from './view.js';
 import { sfx } from './audio.js';
 
@@ -118,7 +119,10 @@ const __drift = {
      physics/browser suites assert conservation through these, not
      through hand-rolled copies of the same math.                       */
   gravity: { config: gravityConfig, apply: applyGravity, potential: potentialEnergy,
-    angularMomentum, circSpeed, softLen },
+    angularMomentum, circSpeed, softLen, localField },
+  /* Phase 2: the instrument readouts are harness-visible so the suites
+     measure the shipped derived quantities, not re-rolls of the math.   */
+  instruments: { properAccel, localG, orbitState, tidal, roundDv, readouts },
   get star() { return world.star; },
   includeBody,
   get contactCount() { return contactCount(); },
@@ -134,7 +138,8 @@ export {
   CFG, W, canvas, ctx, vp, SEED_PIN, HASH_PARAMS, reseed, getSeed,
   Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings,
   world, broadphase, includeBody,
-  gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen,
+  gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen, localField,
+  properAccel, localG, orbitState, tidal, roundDv, readouts,
   contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture,
   game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute,
   resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput, camera,

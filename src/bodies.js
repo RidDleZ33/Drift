@@ -125,6 +125,20 @@ class Ship extends Body {
     this.throttle = 0;
     this.retro = false;
     this.dv = 0;                                // total delta-v expended (m/s)
+    /* Δv ledger (SYSTEM-only enforcement — band 60 prices every impulse;
+       ARENA never reads these, arcade thrust stays unlimited, DESIGN §5).
+       dvLeft starts at the full budget and both the main engine and the
+       gun draw it down: the wallet and the expended ledger book against
+       each other, dv + dvLeft = DV_BUDGET is a hard invariant (§5: Δv is
+       the score). tank is physical propellant mass — the engine drains it
+       as it spends (Tsiolkovsky-coupled, DESIGN §5.2); dry + tank = the
+       260 kg hull exactly. pvx/pvy: velocity snapshot at each step's top,
+       the raw material for the band-44 accelerometer (proper acceleration
+       = measured Δv minus the gravitational field — the equivalence
+       principle made visible, §6).                                       */
+    this.dvLeft = CFG.DV_BUDGET;
+    this.tank = CFG.TANK_M;
+    this.pvx = this.vx; this.pvy = this.vy;
     this.hits = 0;
     this.flash = 0;
     this.dead = false;

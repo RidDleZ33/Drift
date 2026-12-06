@@ -11,6 +11,7 @@ import { PAL, particles, sparks, rings } from './bodies.js';
 import { world } from './world.js';
 import { game, TOUCH } from './state.js';
 import { camera, apply as cameraApply, screenToWorld } from './05-camera.js';
+import { readouts } from './instruments.js';
 /* @region 70:render — resize + drawRock/drawShip/drawBullet/render */
 /* ==========================================================================
    RENDER
@@ -415,6 +416,31 @@ function drawHUD(vp, now) {
       v.addColorStop(0, 'rgba(255,60,60,0)'); v.addColorStop(1, 'rgba(255,50,80,' + pulse * (1 - hp) * 2 + ')');
       ctx.fillStyle = v; ctx.fillRect(0, 0, W.w, W.h);
     }
+  }
+
+  /* Instrument cluster (SYSTEM only — DESIGN §6; band 44 computes, this
+     band paints strings, ARCH §4 rule 3). The equivalence-principle
+     readout first: 0.00 g coasting at any depth, 27.0 g on burn. It sits
+     under the score block and never touches the thumb-band lift (`bot`),
+     so the pixel-stability probes stay honest. ARENA never renders this
+     column — the classic layout is byte-unchanged.                       */
+  if (game.mode === 'SYSTEM' && s && game.state !== 'TITLE') {
+    const list = [];
+    if (world.star) list.push(world.star);
+    list.push(s);
+    for (const r of world.rocks) list.push(r);
+    const ro = readouts(s, list, game.mode);
+    const cx2 = pad, cy2 = 96;
+    text(ctx, 'FLIGHT COMPUTER', cx2, cy2 - 14, 'rgba(95,242,255,0.7)', 9, 600, 'left', 3);
+    ro.lines.forEach((ln, i) => {
+      const hot = i === 0 && ro.acc.g > 0.5;              // accelerometer lit = burning
+      text(ctx, ln, cx2, cy2 + i * 15, hot ? PAL.gr : 'rgba(157,216,230,0.8)', 11, 600, 'left', 0.5, hot ? 6 : 0);
+    });
+    /* Wallet honesty (DESIGN §5.3): the real point of no return is the Δv
+       ledger, not TWR — warn when you can no longer lift off from where
+       local g says you would need to.                                     */
+    if (ro.orb.bound && ro.dvLeft < ro.orb.vesc)
+      text(ctx, '\u0394v < v_esc \u2014 ONE-WAY TRIP', cx2, cy2 + ro.lines.length * 15 + 6, 'rgba(255,95,162,0.85)', 10, 700, 'left', 2, 8);
   }
 
   // telemetry: the physics nerds' joy

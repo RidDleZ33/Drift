@@ -51,8 +51,9 @@ What you actually do (and what the instruments will soon show):
   coasting at any depth in the well, and `27 g` the moment you burn. Gravity
   is not a force you feel.
 - **Δv is the score.** Main engine and gun both spend a real propellant budget
-  (~1300 m/s). The gun is already a rocket by momentum (3 kg @ 820 m/s =
-  9.52 m/s Δv per round, Isp 84 s). Tsiolkovsky is checkable.
+  (1300 m/s, enforced). The gun is already a rocket by momentum (3 kg @ 820 m/s
+  = 9.35 m/s Δv per round off the full 260 kg hull, Isp 84 s — the same round
+  buys more as the tank drains). Tsiolkovsky is checkable.
 - **Measure the primary.** Time an orbit, fit `mu = 4π² a³ / T²`. Closer
   orbits reveal the softening — a naive point-mass fit comes out low, which is
   exactly how real gravity science discovers a body is extended.
@@ -76,7 +77,11 @@ never shows you. The math is the spectacle.
 See [`docs/DRIFT-SYSTEM-DESIGN.md`](docs/DRIFT-SYSTEM-DESIGN.md),
 [`docs/DRIFT-SPACE-PHYSICS-PLAN.md`](docs/DRIFT-SPACE-PHYSICS-PLAN.md), and
 [`docs/STATUS.md`](docs/STATUS.md) for the full picture. Phase 1 (star + gravity)
-is shipped; Phase 2 (Δv + instrument cluster) is next.
+and Phase 2 (Δv wallet + instrument cluster) are shipped; Phase 3 (the seeded
+generator) is next. The SYSTEM HUD carries the cluster now: accelerometer,
+local g, orbital energy with BOUND/ESCAPING, v_esc, the Δv wallet with round
+count, and tidal stress — all derived from the shipped physics, measured in
+`dev/physics-test.js` §15 and `dev/browser-test.js` §13.
 
 ## Controls
 

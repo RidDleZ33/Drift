@@ -3,9 +3,9 @@
 > Read me first. I am the only file that says "what now." Updated by each
 > closing chat in its closing commit. Contract: `docs/DEV-PROCESS.md`.
 
-Updated: 2026-12-04 (rev 5) · branch `system-mode` · tree clean after closing commit
+Updated: 2026-12-06 (rev 6) · branch `system-mode` · tree clean after closing commit
 
-## Phase: **1 complete — star as a real Body + softened gravity landed (`src/gravity.js`, band 22). Phase 2 (Δv/propellant + gun-as-rocket + instruments) is NEXT**
+## Phase: **2 complete — Δv wallet + gun-as-rocket booking + band-44 instrument cluster landed (`src/instruments.js`). Phase 3 (seeded generator + rails + warp) is NEXT**
 
 | done | milestone |
 |---|---|
@@ -17,7 +17,8 @@ Updated: 2026-12-04 (rev 5) · branch `system-mode` · tree clean after closing 
 | ✅ | hosting pivot recorded — static http(s), ARCH option B permanent (`0b59458`) |
 | ✅ | **0-S** — `game.js` → 9 ES modules in `src/`, `dev/imports.js`, `dev/serve.js` (`30ec8f6`, tag `phase-0s-done`) |
 | ✅ | **0b** — `MODE` selector + band-05 camera (`src/05-camera.js`); viewport struct cut into `view.js`; 10 modules (tag `phase-0b-done`) |
-| ✅ | **1** — star as a real `Body` + Plummer-softened N-body gravity (`src/gravity.js`, band 22); equal/opposite reaction, raw deltas, open-chart SYSTEM boot; 11 modules (this commit, tag `phase-1-done`) |
+| ✅ | **1** — star as a real `Body` + Plummer-softened N-body gravity (`src/gravity.js`, band 22); equal/opposite reaction, raw deltas, open-chart SYSTEM boot; 11 modules (tag `phase-1-done`) |
+| ✅ | **2** — Δv wallet (engine + gun spend 1300 m/s, SYSTEM-only), Tsiolkovsky-coupled tank, gun books real recoil Δv, band-44 `instruments.js` cluster on the SYSTEM HUD; 12 modules (this commit, tag `phase-2-done`) |
 
 Remaining phases (authoritative table: DESIGN §11):
 
@@ -25,9 +26,9 @@ Remaining phases (authoritative table: DESIGN §11):
 - [x] **0-S** — physical split into `src/*.js` + static server ← done 2026-12-03
 - [x] **0b** — `MODE` selector + camera pan/zoom in `src/05-camera.js` (band 05) + viewport-struct cut ← done 2026-12-03
 - [x] **1** — star as `Body`, softened kick + equal/opposite reaction, raw deltas (band 22 → `src/gravity.js`) ← done 2026-12-04
-- [ ] **2** — Δv/propellant, gun-as-rocket, instrument cluster ← **NEXT**
-- [ ] **3** — `34:sysformat` validator → `32:gen` generator → rails → warp (`sysformat.js`, `gen.js`, `rails.js`, `warp.js`)
-- [ ] **4** — instruments + noise + logbook + goals 7.1–7.4 (`instruments.js`, band 44)
+- [x] **2** — Δv/propellant, gun-as-rocket, instrument cluster ← done 2026-12-06
+- [ ] **3** — `34:sysformat` validator → `32:gen` generator → rails → warp (`sysformat.js`, `gen.js`, `rails.js`, `warp.js`) ← **NEXT**
+- [ ] **4** — instrument noise + logbook + goals 7.1–7.4 (cluster shipped in P2; P4 adds the noise model + grading)
 - [ ] **5** — massive ejecta β, cascade, Roche ring, spin fission
 - [ ] **6** — dust, storms-as-instrument-failure, lattice, CW arena
 
@@ -112,8 +113,109 @@ Remaining phases (authoritative table: DESIGN §11):
   `dev/browser-test.js` §12 (9 new, 96 total). The suites measure the
   *shipped* pass through `__drift.gravity`, never a re-roll of the math.
 
+## What 2 actually built
+
+- **Δv wallet on the Ship (band 12, `bodies.js`)** — `dvLeft` (budget
+  `CFG.DV_BUDGET = 1300` m/s), `tank` (130 kg propellant; `SHIP_DRY 130 +
+  TANK_M 130 = 260` kg = the hull exactly, DESIGN §5.2's "tank is half the
+  ship"), and `pvx/pvy` — the velocity snapshot each step takes at its
+  top, the raw material for the accelerometer. Property writes only; no
+  foreign `let` (ARCH §4). The ledger invariant `dv + dvLeft = 1300` holds
+  to float epsilon while the wallet is positive; the one allowed
+  deviation is the designed fractional round (full recoil, wallet floors
+  at zero — asserted as a bounded band, physics §15).
+- **Enforcement is SYSTEM-only (the G = 0 pattern, `step.js` band 60)** —
+  ARENA `avail = Infinity` short-circuits every clamp, so the classic
+  arithmetic paths are byte-identical and the replay hashes held first
+  try. Engine: per-step demand `THRUST·throttle·dt` is clamped to
+  `min(dvLeft, ve·ln(m/dry))` — the physical tank bound is the exact
+  Tsiolkovsky inverse, not the 188×-overstating linear `ve·tank` proxy
+  (caught in review). Propellant drains mass-coupled: `dm = dv·m/ve`, so
+  `ve·ln(m₀/m)` reproduces the logged spend (measured 1300.0 vs 1300.7,
+  0.05%). Fuel sits at the CoM, inertia untouched. Gun: gated on
+  `dvLeft > 0`, books `j/m` — the ACTUAL recoil, never "rounds"; ammo
+  mass is not tank propellant (§5.1, hardpoint rounds).
+- **`src/instruments.js` (band 44)** — derived readouts, physics in /
+  numbers out, zero mutation (ARCH §4 rule 3, made mechanical by a
+  before/after ship-state snapshot assertion). Imports cfg + gravity
+  ONLY; imported by view.js alone — both claims *proved* by `imports.js`
+  (new band-44 assertions + the gravity reader set widened to
+  step.js-the-pass + instruments.js-the-kernel-read, with a written
+  rationale). `properAccel` = |(v − pv)/dt − localField| — the SAME band-22
+  kernel (pair softening r+hull) the force pass applies, so the
+  equivalence-principle readout cannot drift from the motion it explains:
+  **0.00 g coasting at 700 m where local g = 0.70 g, 27.02 g the instant
+  the throttle lights** (THRUST/g₀). `localG`, `orbitState` (ε = v²/2 +
+  ΣU with the shipped softening → BOUND/ESCAPING + v_esc = √(−2U)),
+  `tidal` (2μL/r³, §6's don't-get-too-close gauge), `roundDv` (real
+  recoil per round — rises as the hull drains), `readouts` (cluster +
+  pre-formatted HUD lines).
+- **CFG dials** — `DV_BUDGET 1300 · TANK_M 130 · SHIP_DRY 130 · ENGINE_VE
+  2157.46 (Isp 220 s, §5.2) · G0 9.80665 · TIDAL_L 17`. The wallet (1300)
+  binds before the tank (1496 m/s full) — §5.2's margin intent: the gun's
+  Δv is discovered extra; the tank is the physical ceiling when the
+  wallet is overridden (both asserted).
+- **HUD cluster (band 71, `view.js`)** — SYSTEM-only column under the
+  score: ACC / g_loc / ε BOUND·ESCAPING / v_esc / Δv wallet / gun cost +
+  rounds / tidal, plus the §5.3 honesty warning (Δv < v_esc ⇒ ONE-WAY
+  TRIP). Never touches the `bot` thumb-band lift, so the §11 pixel
+  probes stayed honest; ARENA renders nothing new — verified in-browser
+  by frozen-frame clobber/restore determinism.
+- **Determinism** — ARENA replay hashes reproduce **9847ffe8 / 2ec95536**
+  byte-identical (the wallet is a no-op for the classic field, first try,
+  before any regression fudging); SYSTEM hashes unchanged from phase 1
+  (ledger fields ride existing state; REPLAY hash untouched).
+- **Harness** — `physics-test.js` §15 (17 new, 93 total), `browser-test.js`
+  §13 (10 new, 106 total), `imports.js` 21→23. The suites measure the
+  shipped modules through `__drift.instruments` / dynamic import of
+  `/src/instruments.js`, never re-rolls.
+
 ## Deviations from plan
 
+- **2's gun Δv is 9.354 m/s, not 9.52.** DESIGN §5.1 quotes 9.52 m/s per
+  round; the booked price is the *actual* impulse j/m = u·mB/(m+mB) =
+  9.353612 m/s off the full 260 kg hull (9.52 is the rounded u·mB/m
+  nominal). Physics §15 asserts the measured value from the shipped
+  `roundDv`; the same round buys 10.06 m/s at 241.5 kg — the cost rises
+  as the tank drains, which the DESIGN table's static number hides.
+- **2's recoil-bookkeeping floor is 1.2e-4, not 0: the bullet pulls the
+  hull.** Booked − |measured Δv| = 1.17e-4 m/s on the fire step —
+  G_eff·m_B·d/(d²+R²)^{3/2}·dt, the shot's own gravity dragging the hull
+  after it (measured; matches the analytic μ_B = 20 to two digits). The
+  books correctly do not own that term (it belongs to the force pass);
+  an earlier 1e-12 claim in §15 was a measurement bug, caught and fixed
+  honestly rather than by loosening the constant blindly.
+- **2 raised `imports.js` MAX_LINES 2400 → 2800 with a stated reason.**
+  The budget was the SPLIT TRIGGER for game.js (ARCH §5); the split
+  landed at 0-S, so the number now only bounds graph growth (2540 after
+  Phase 2; 260 headroom). Re-litigating a dead trigger every commit was
+  the alternative.
+- **2's wallet bound uses the exact Tsiolkovsky inverse.** The first cut
+  priced the tank linearly (`ve·tank`, 188× optimistic on a full tank);
+  review replaced it with `ve·ln(m/m_dry)`. The §5.2 table's own numbers
+  are the linear reading — the exact form is what the assertion checks,
+  and it is what makes ve·ln(m₀/m) reproduce the logged spend.
+- **2's browser cluster check avoids the mode-toggle confound.** Hiding
+  the cluster via `game.mode = 'ARENA'` also re-pins the camera AND
+  drops the star (both 0b/1-verified behaviours), so the pixel diff
+  measures the whole view, not the column. The honest instrument is the
+  clobber/restore determinism probe (star ±90/40 ⇒ frame moves, restore
+  ⇒ byte-exact). First attempt failed (hull 40 km off-view after the
+  dry-wallet drive — invisible clobber, measured) — fixed by clobbering
+  the primary, which is dead centre and moves the readouts too.
+- **2's §13 harness bugs, recorded honestly.** Three assertion-author
+  errors caught mid-suite, none shipped-code bugs: (a) a 250 ms Space
+  hold spans two FIRE_CD windows — the honest claim is an INTEGER
+  multiple of roundDv, not a hand-picked 9.35; (b) the dry-wallet final
+  step lands at 1299.999999999999 (float epsilon under 1300), so the
+  band is [1290, 1330), not > 1300; (c) the accelerometer sample must
+  cut the throttle mid-window — a continuous burn reads 27 g on every
+  frame, so "after" never saw coast until the keys were released inside
+  the sampler.
+- **2's ARCH §5 file map is now 12 modules** (instruments.js band 44);
+  `dev/imports.js` 21→23 assertions (module set, band-44 rule, sole-
+  view-importer rule, gravity reader set widened with rationale,
+  harness surface +7 names). The DECLARED_UPBANDED ratchet is untouched.
 - **1's §10.2 energy threshold, measured not asserted blindly.** DESIGN
   asks 1e-12 gravity-off / ~1e-2 gravity-on. Gravity-on total-energy drift
   is bounded-Euler, not monotonic — so §14 measures the *band* (max−min)
@@ -152,11 +254,12 @@ Remaining phases (authoritative table: DESIGN §11):
 
 ## Open threads
 
-- **Follow-cam policy deferred (this chat).** Phase 1's prompt asked to
-  *decide* ship-chase vs free-look; the honest answer is that the camera
-  already works (0b) and gravity doesn't change that. Phase 2 should pick
-  the default when the instrument HUD lands — a SYSTEM follow/lock toggle
-  (key) is the obvious first cut. Boot is free-look centered on the bary.
+- **Follow-cam: decided at Phase 2 — free-look stays the default.**
+  The instrument cluster landed and flight is fully readable from it
+  (accelerometer + ε/v_esc replace the "watch the hull drift" cue), so no
+  chase-cam is needed for legibility. A key-gated follow/lock toggle
+  remains a Phase 3 candidate (it is the natural mount for rails’
+  predicted arc). Boot stays free-look at the barycentre.
 - SYSTEM has no rocks yet (boot is primary + hull). That is intentional
   (disk-mass rule, see above); the seeded generator (Phase 3, `gen.js`)
   is what fills the chart, and Phase 1's seed-independence tripwire flips
@@ -194,54 +297,82 @@ Remaining phases (authoritative table: DESIGN §11):
 
 ## Last verified green @ this closing commit (HEAD after push)
 
-`imports 21/21 · physics 76/76 · browser 96/96`. Gravity is a no-op for
-ARENA: replay hashes reproduce exactly (`20261203 → 9847ffe8`,
-`987654321 → 2ec95536`). Physics §14 (measured, not claimed): L drift
-**0.0000%** over 300 s @ 1.2 km; flyby pair ΣΔp **1.2e-14** relative with
-ε conserved to 1e-3; Cavendish μ recovered **0.004%** worst at 4
-separations; total-energy band **0.145%** (< 1%) where KE alone swings
-70.2%; equal/opposite star recoil to **1e-12**. Browser §12: the primary
-boots as a Body, μ* = 6.500e6, camera boots scale 0.3 pan (0,0) harness-
-visible, and 8 s of *real rAF* keeps the scripted hull bound at r ∈
-[1200.0, 1200.1] m with L drift 0.00000%. Module total 2300/2400.
+`imports 23/23 · physics 93/93 · browser 106/106`. The Δv wallet is a
+no-op for ARENA: replay hashes reproduce exactly (`20261203 → 9847ffe8`,
+`987654321 → 2ec95536`) — held on first run, before any regression fix.
+Physics §15 (measured): gun books 9.353612 m/s = shipped `roundDv` to
+1e-9, wallet mirrors the recoil to 1e-12, the 1.17e-4 residual IS the
+bullet's own gravity (μ_B 20 to two digits); accelerometer 7.8e-14 g
+coasting at r = 700 m (local g 0.70) and 2.6e-14 g at 12 km, 27.02 g on
+burn; ε reads BOUND with v_esc 99.7 matching the Plummer closed form to
+1e-12; ledger invariant [0, 14.8] m/s over 30 s of scripted piloting
+(bound: one fractional round); Tsiolkovsky reproduces the spend to
+0.05%; wallet floors at 0 with 12.3 kg (195 m/s) of propellant still in
+the lines; ARENA inert after 5 s of thrust + gunfire. Browser §13:
+Chrome spends the wallet 1:1 (159.0 m/s per 600 ms burn, hull 241.52 kg),
+gun debits 2 × 10.061 exact, 27.02 g live under rAF / 0.000 g coast,
+empty wallet dead in-browser, cluster pixel-deterministic (byte-exact on
+world restore). Module total 2540/2800.
 
-## NEXT-PROMPT → Phase 2 (paste into a fresh conversation)
+## NEXT-PROMPT → Phase 3 (paste into a fresh conversation)
 
-> **DRIFT Phase 2 — Δv/propellant + gun-as-rocket + instrument cluster.**
-> Engine = 11 ES modules (`cfg 00-02 · 05-camera 05 · bodies 10-14 · solver
-> 20 · gravity 22 · world 30 · state 40-50 · step 60 · view 70-71 · audio
-> 80 · main 90-91`), DAG + harness surface enforced by `node dev/imports.js`
-> (21 assertions; run after every edit). `docs/STATUS.md` is the state
-> ledger; `docs/DRIFT-SYSTEM-DESIGN.md` §5 (propulsion/Δv) and §8.2
-> (instruments) are the spec. Deliverable per DESIGN §11: **Δv/propellant,
-> gun-as-rocket, HUD instrument cluster** — proves the equivalence-principle
-> readout (accelerometer reads 0.00 g coasting at any depth, 27 g on burn)
-> and that ~1300 m/s of Δv is enough to have fun. Rules: (1) Δv is a
-> *budget* spent by both the main engine and the gun (§5: Isp 84 s, 9.52
-> m/s Δv per round — recoil is already modelled, so the gun is a rocket by
-> momentum, book it as Δv not "rounds"); tank ~130 kg = half the hull mass;
-> recommended budget ~1300 m/s (§5). (2) New state lives on `game`/`ship`
-> (property writes, not foreign `let`) — band 40 owns the ledger; a new
-> band-44 `instruments.js` (imported by view/state only) reads physics,
-> never mutates it (ARCH §4 rule 3). (3) The accelerometer must be a real
-> derived quantity — proper acceleration = |non-gravitational force|/m, so
-> it reads 0 in free fall (gravity is not a force you feel) and full g on
-> thrust; assert this in physics-test with a gravity-on coast (use the
-> band-22 pass you now have). (4) ARENA must stay byte-unchanged: Δv/instruments
-> are SYSTEM-gated the way gravity is; the ARENA replay hashes 9847ffe8/
-> 2ec95536 and the 52→76 physics suite stay green. (5) New physics
-> assertions from DESIGN §7 (goals 7.1–7.4 groundwork) + §8.2: Δv ledger
-> conserved (tank + spent = budget), gun round costs 9.52 m/s, Tsiolkovsky
-> within a few % for the engine, accelerometer 0 g coast / burn g correct.
-> (6) HUD: cluster is instrument furniture (band 71); respect the touch
-> thumb-band lift already in `drawHUD` (`TOUCH.on`) and keep the HUD
-> pixel-stable probes honest. Exit: all three suites green (imports 21+,
-> physics 76+, browser 96+ with a SYSTEM Δv/instrument assertion),
-> STATUS.md updated (checkbox, deviations, NEXT-PROMPT Phase 3 = rails +
-> seeded gen + warp: `sysformat.js`/`gen.js`/`rails.js`/`warp.js`, band
-> 32/34, which flips the seed-independence tripwire), one commit, push,
-> tag `phase-2-done`. Groundwork note: band 44 (`instruments.js`) is new
-> real estate — add it to `imports.js` EXPECTED + band map + harness list.
+> **DRIFT Phase 3 — seeded generator + rails + warp.** Engine = 12 ES
+> modules (`cfg 00-02 · 05-camera 05 · bodies 10-14 · solver 20 · gravity
+> 22 · rails 24 · warp 26 · world 30 · gen 32 · sysformat 34 · state
+> 40-50 · instruments 44 · step 60 · view 70-71 · audio 80 · main
+> 90-91`), DAG + harness surface enforced by `node dev/imports.js` (23
+> assertions; update EXPECTED + rules when files land). `docs/STATUS.md`
+> is the state ledger; the spec stack is DESIGN §11 phase 3 ("rails +
+> procedural gen + warp; seeded system" — proves *a 4-body system stable
+> for 1 simulated year, and 600 free bodies at 120 Hz*),
+> `docs/DRIFT-SYSTEM-FORMAT.md` (the generator emits it; validator
+> enforces it), and GAMIFICATION C8 (**the generator MUST assign stable,
+> deterministic body ids** — Phase 8 claims key on them). Rules: (1) the
+> generator spends the seed — the §14 tripwire `H(S1) === H(S3)` (SYSTEM
+> boot seed-independent) MUST flip to "different seed ⇒ different SYSTEM
+> world" in the same commit, and the 12-module boot scene changes from
+> scripted to generated (primary + disk ≤ 3% of M* per DESIGN §4.1 #4;
+> ARENA field untouched, hashes 9847ffe8/2ec95536 must keep holding).
+> (2) `gen.js` (band 32) draws from the cfg PRNG only — zero
+> `Math.random`; `sysformat.js` (band 34) validates gen's output. Band
+> order says gen (32) may not import sysformat (34) acyclically —
+> resolve it deliberately: validator self-checks from sysformat's side,
+> or main.js wires both at boot (entry exempt), or declare the cycle with
+> a rationale sentence. Decide, write it down, don't let the lint rot.
+> (3) `rails.js` (band 24) + `warp.js` (band 26) sit between 22 and 30
+> and are imported by step.js (or declared); rails are *predictive
+> integrations*, never authority — the per-step truth stays the band-22
+> pass + solver (ARCH §4 rule 3). Warp moves the chart, not the bodies:
+> conservation claims stop at the includeBody seam (§10.2 #10 hook is
+> shipped — the cull plugs there). (4) Performance is a measured
+> assertion, not a vibe: 600 free bodies stepping at 120 Hz inside the
+> frame budget — assert step-time headlessly with a printed number. The
+> 1-year stability claim: scripted 4-body system (hierarchy allowed),
+> no close encounters, energy band + L drift measured, print the drift.
+> (5) Browser suite grows a §14: same seed in Chrome ⇒ same generated
+> system (hash the world through `__drift`, byte-identical across two
+> fresh pages); ARENA regressions §1-13 unchanged. (6) HUD: gen'd
+> bodies are renderable through the existing bands without a pixel
+> change to ARENA; the SYSTEM cluster already handles multi-source
+> fields (tidal picks the dominant puller). Exit: all three suites green
+> (imports 23+, physics 93+ plus the new perf + stability + tripwire-flip
+> assertions, browser 106+ with the seed-challenge assertion), STATUS.md
+> updated (checkbox, deviations, NEXT-PROMPT Phase 4 = instrument noise
+> + logbook + goals 7.1-7.4 — the cluster's raw numbers become noisy
+> measurements graded against ground truth the sim knows), one commit,
+> push, tag `phase-3-done`.
+
+## (archived) NEXT-PROMPT → Phase 2 — done, this commit
+
+> Δv wallet (budget 1300, engine + gun spend it, SYSTEM-only, ARENA
+> byte-identical), gun books real recoil Δv (9.354 measured, not the
+> 9.52 nominal), Tsiolkovsky-coupled tank (130 kg, dry+tank = 260 kg,
+> exact ve·ln bound), band-44 `instruments.js` (proper-acceleration
+> accelerometer via the shipped field kernel: 0.00 g coast / 27.02 g
+> burn), HUD cluster (SYSTEM-only column, pixel-deterministic). All six
+> prompt rules held; deltas recorded above (9.354, 1.2e-4 bullet-pull
+> floor, MAX_LINES 2800, exact Tsiolkovsky inverse, confound-free pixel
+> probe, §13 harness-bug honesty). Imports 23 · physics 93 · browser 106.
 
 ## (archived) NEXT-PROMPT → Phase 1 — done, this commit
 

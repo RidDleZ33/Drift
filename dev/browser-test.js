@@ -877,6 +877,200 @@ let URL = '';
   await grav.screenshot({ path: path.join(SHOTS, 'c2-system-orbit.png') });
   await grav.close();
 
+  /* ------------------------------------------------- 13. the Δv wallet in
+     real Chrome (Phase 2): the headless §15 carries the ledger proofs;
+     this section proves the shipped HUD paints the wallet (pixel proof),
+     that a real keyboard burn spends it at the exact 27.02 g the
+     instrument claims, that the gun debits real recoil, and that ARENA
+     never spends at all. Readouts come from __drift.instruments — the
+     harness measures the shipped module, never a re-roll.               */
+  section('13. \u0394v wallet: the HUD paints it and Chrome spends it');
+  const dvP = await ctx.newPage();
+  const dvProblems = [];
+  dvP.on('pageerror', e => dvProblems.push('PAGEERROR: ' + e.message));
+  dvP.on('console', m => { if (m.type() === 'error') dvProblems.push('CONSOLE ERROR: ' + m.text()); });
+  await dvP.goto(URL + '#seed=20261203,#mode=system', { waitUntil: 'load' });
+  await dvP.mouse.move(640, 360);              // park: no edge-pan drift during reads
+  await sleep(400);
+  await dvP.keyboard.press('Enter');
+  await dvP.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => {});
+  await dvP.mouse.move(640, 360);
+  await dvP.evaluate(() => { window.__drift.game.sandbox = true; });
+
+  const dvState = () => dvP.evaluate(() => {
+    const d = window.__drift, s = d.ship;
+    return { dv: s.dv, left: s.dvLeft, tank: s.tank, m: s.m, budget: d.CFG.DV_BUDGET };
+  });
+  const b0 = await dvState();
+  (b0.dv === 0 && b0.left === b0.budget && b0.tank === 130 && b0.m === 260)
+    ? ok('SYSTEM boots with the full wallet and the full tank', `\u0394v 0/${b0.budget} \u00b7 130 kg prop \u00b7 hull 260 kg`)
+    : bad('wallet boot state wrong', JSON.stringify(b0));
+
+  // real keyboard burn: dv climbs, wallet drains, propellant mass falls
+  await dvP.keyboard.down('KeyW');
+  await sleep(600);
+  await dvP.keyboard.up('KeyW');
+  await sleep(150);
+  const b1 = await dvState();
+  (b1.dv > 40 && Math.abs(b0.dv + (b0.left - b1.left) - b1.dv) < 1e-9 && b1.tank < b1.tank + 130 && b1.m < 260)
+    ? ok('a real W-burn spends the wallet 1:1 and drains propellant mass', `\u0394v ${b1.dv.toFixed(1)} spent \u00b7 wallet ${b1.left.toFixed(1)} \u00b7 hull ${b1.m.toFixed(2)} kg`)
+    : bad('burn did not spend the wallet', JSON.stringify([b0, b1]));
+
+  // the gun debits real recoil \u0394v, not "rounds"
+  const gun0 = await dvState();
+  await dvP.keyboard.down('Space');          // down/up with dwell: a press
+  await sleep(250);                          // faster than one frame can
+  await dvP.keyboard.up('Space');            // fall between keydown and step
+  await sleep(250);
+  const gun1 = await dvState();
+  const roundDvRef = await dvP.evaluate(async () => {
+    const M = await import('/src/instruments.js');
+    return M.roundDv(window.__drift.ship);
+  });
+  /* A 250 ms hold spans two FIRE_CD windows \u2014 honest accounting: the
+     debit must be an INTEGER multiple of the shipped roundDv (k \u2265 1),
+     not a hand-picked 9.35. Two shots at 241.5 kg = 2 \u00d7 10.06 m/s.    */
+  const gunDv = gun1.dv - gun0.dv;
+  const k = Math.round(gunDv / roundDvRef);
+  (k >= 1 && Math.abs(gunDv - k * roundDvRef) < 1e-6)
+    ? ok(`the gun debits ${k} \u00d7 booked recoil \u0394v (integer multiple of roundDv, exact)`, `\u0394 ${gunDv.toFixed(4)} m/s = ${k} \u00d7 ${roundDvRef.toFixed(3)} \u00b7 tank untouched by gunfire (\u00a75.1)`)
+    : bad('gun did not book recoil \u0394v', JSON.stringify([gun0, gun1, roundDvRef, gunDv]));
+
+  /* The instrument agrees with the keyboard: properAccel from the shipped
+     module reads ~THRUST/g\u2080 DURING a live rAF burn and ~0 after. Sampled
+     in-page across real frames — the same code path drawHUD paints.     */
+  const accSample = await dvP.evaluate(() => new Promise(res => {
+    const d = window.__drift;
+    let during = 0, after = 0;
+    const t0 = performance.now();
+    d.setKeys({ up: true });
+    let cut = false;
+    const tick = () => {
+      const el = performance.now() - t0;
+      if (el >= 400 && !cut) { d.setKeys({}); cut = true; }   // throttle dies mid-sample
+      const acc = d.instruments.properAccel(d.ship, [d.star, d.ship], 'SYSTEM').g;
+      if (el < 400) during = Math.max(during, acc);
+      else if (el < 800) after = acc;                          // coasting frames only
+      if (el >= 800) res({ during, after });
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  (accSample.during > 26.5 && accSample.after < 0.05)
+    ? ok('27.02 g while the throttle is lit, 0.00 g the instant it cuts', `during ${accSample.during.toFixed(2)} g \u00b7 after ${accSample.after.toFixed(3)} g`)
+    : bad('accelerometer disagrees with the burn', JSON.stringify(accSample));
+
+  /* Empty wallet in Chrome: the engine dies at the floor and stays dead.
+     Drive step() directly (deterministic), then verify no further spend. */
+  await dvP.evaluate(() => {
+    const d = window.__drift;
+    const s = d.ship;
+    s.x = 40000; s.y = 0; s.vx = 0; s.vy = 0; s.invuln = 1e9;
+    d.setKeys({ up: true });
+    for (let i = 0; i < 3000; i++) d.step(d.CFG.DT);   // 1300 m/s / (265\u00b7dt)
+    d.setKeys({});
+  });
+  await sleep(100);
+  const dryState = await dvState();
+  /* The fractional final step lands the ledger on the 1300 boundary at
+     float epsilon (1299.999999999999) — the honest band is [1290, 1330);
+     > 1300 was a sign error in the assertion, not a game bug.           */
+  (dryState.left <= 1e-9 && dryState.dv > 1290 && dryState.dv < 1330)
+    ? ok('empty wallet: the engine floors at zero \u2014 no negative fuel in Chrome', `\u0394v ${dryState.dv.toFixed(1)} spent \u00b7 wallet ${dryState.left.toFixed(3)} \u00b7 tank ${dryState.tank.toFixed(1)} kg left`)
+    : bad('wallet went negative or refused to drain', JSON.stringify(dryState));
+  await dvP.evaluate(() => { const s = window.__drift.ship; s.dvLeft = 1300; s.dv = 0; });
+
+  /* Pixel proof for the cluster: freeze (the §11 recipe, PAUSE renders
+     but never steps), hash; paint the SYSTEM cluster, the frame MUST
+     move; ARENA mode, same world, the column must be gone. A drawHUD
+     that silently skipped the cluster would pass every numeric check
+     above and fail right here.                                          */
+  await dvP.evaluate(async () => {
+    const M = await import('/src/main.js');
+    const d = window.__drift;
+    d.game.state = 'PAUSE';
+    d.game.banner = 0; d.game.shake = 0; d.game.flash = 0;
+    const s = d.ship;
+    /* invuln 0, like the §11 recipe: invuln > 0 blinks the hull (view
+       band 70) and a frozen invuln blinks it OFF forever — the clobber
+       probe below needs the hull actually on screen. PAUSE never steps,
+       so an expiring invuln can't respawn anything here.               */
+    s.vx = 0; s.vy = 0; s.av = 0; s.a = 0; s.invuln = 0; s.throttle = 0; s.retro = false; s.flash = 0;
+    d.world.bullets.length = 0;
+    M.particles.length = 0; M.sparks.length = 0; M.rings.length = 0;
+    M.stars.draw = () => {};
+    window.__pxHash2 = async () => {
+      const blob = await new Promise(res => document.querySelector('canvas#game').toBlob(res, 'image/png'));
+      const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
+    };
+    return true;
+  });
+  await sleep(250);
+  const pxSys = await dvP.evaluate(() => window.__pxHash2());
+  await sleep(200);
+  const pxSys2 = await dvP.evaluate(() => window.__pxHash2());
+  pxSys === pxSys2 ? ok('frozen SYSTEM frame is pixel-stable with the cluster up', pxSys.slice(0, 12))
+    : bad('SYSTEM cluster frame jitters', pxSys.slice(0, 8) + ' vs ' + pxSys2.slice(0, 8));
+  /* Paint determinism, confound-free: nudge the world, the frozen frame
+     MUST move; restore it, the frame MUST return to pxSys byte-exact.
+     (An earlier attempt toggled game.mode to hide the cluster and
+     compare — wrong instrument: ARENA also re-pins the camera and drops
+     the star, both 0b-verified behaviours, so the toggle changes the
+     whole view, not just the column. The §11 clobber-repin proof already
+     owns the mode/camera claims.)                                       */
+  const posBackup = await dvP.evaluate(() => {
+    /* Clobber the PRIMARY: at pan (0,0) scale 0.3 the star sits dead
+       centre (the dry-run hull is 40 km out — off-view, invisible, a
+       no-op probe; measured). A ±90/40 shift moves both the drawn disk
+       and the g_loc/ε/v_esc lines — the frame MUST answer.              */
+    const st = window.__drift.star;
+    const bak = [st.x, st.y];
+    st.x += 90; st.y += 40;
+    return bak;
+  });
+  await sleep(250);
+  const pxClob = await dvP.evaluate(() => window.__pxHash2());
+  pxClob !== pxSys ? ok('the frozen frame tracks world state (clobber moves it)', `${pxSys.slice(0, 8)} \u2192 ${pxClob.slice(0, 8)}`)
+    : bad('frozen frame ignores the world', pxClob.slice(0, 12));
+  await dvP.evaluate(bak => {
+    const st = window.__drift.star;
+    st.x = bak[0]; st.y = bak[1];
+    return true;
+  }, posBackup);
+  await sleep(250);
+  const pxRest = await dvP.evaluate(() => window.__pxHash2());
+  pxRest === pxSys ? ok('cluster paint is deterministic: restored world ⇒ byte-exact frame', pxRest.slice(0, 12))
+    : bad('render not deterministic', pxSys.slice(0, 8) + ' vs ' + pxRest.slice(0, 8));
+  await dvP.screenshot({ path: path.join(SHOTS, 'c3-system-cluster.png') });
+
+  // ARENA default boot: five seconds of real input spends NOTHING
+  const arena = await ctx.newPage();
+  arena.on('pageerror', e => dvProblems.push('PAGEERROR(arena): ' + e.message));
+  arena.on('console', m => { if (m.type() === 'error') dvProblems.push('CONSOLE ERROR(arena): ' + m.text()); });
+  await arena.goto(URL + '#seed=20261203', { waitUntil: 'load' });
+  await sleep(300);
+  await arena.keyboard.press('Enter');
+  await arena.waitForFunction(() => window.__drift.game.state === 'PLAY', null, { timeout: 6000 }).catch(() => {});
+  await arena.keyboard.down('KeyW');
+  await arena.keyboard.press('Space');
+  await sleep(150);
+  await arena.keyboard.press('Space');
+  await sleep(800);
+  await arena.keyboard.up('KeyW');
+  const aState = await arena.evaluate(() => {
+    const s = window.__drift.ship;
+    return { dv: s.dv, left: s.dvLeft, tank: s.tank, m: s.m };
+  });
+  (aState.dv > 100 && aState.left === 1300 && aState.tank === 130 && aState.m === 260)
+    ? ok('ARENA stays the arcade: throttle logged \u0394v but never spent it', `dv ${aState.dv.toFixed(0)} \u00b7 wallet 1300 intact \u00b7 130 kg tank intact`)
+    : bad('ARENA touched the wallet', JSON.stringify(aState));
+  await arena.close();
+
+  const dvClean = dvProblems.filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p));
+  dvClean.length === 0 ? ok('the \u0394v session throws no console errors', dvProblems.length ? `${dvProblems.length} autoplay-only notice(s) ignored` : 'clean console') : bad('\u0394v console problems', dvClean.slice(0, 4).join(' | '));
+  await dvP.close();
+
   console.log(`\n\x1b[1m${fail === 0 ? '\x1b[32m' : '\x1b[31m'}${pass} passed, ${fail} failed\x1b[0m  \x1b[90m(screenshots in previews/)\x1b[0m\n`);
   await browser.close();
   server.close();

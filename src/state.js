@@ -2,9 +2,13 @@
    thumb overlay), and the run lifecycle. shake/flash/timeAcc live ON the
    game object: solver/step/view write them, and writes to another module's
    imported `let` are illegal under ESM, properties are not. */
-import { TAU, W, CFG, rnd, wrapDelta, canvas, HASH_PARAMS } from './cfg.js';
+import { TAU, W, CFG, rnd, wrapDelta, canvas, HASH_PARAMS, getSeed, reseed } from './cfg.js';
 import { Rock, Ship, Star, PAL, particles, rings, sparks, puff, ring, chunk } from './bodies.js';
 import { world } from './world.js';
+import { generateSystem } from './gen.js';
+import { validateSystem, checkSids } from './sysformat.js';
+import { placeTurn } from './rails.js';
+import { warpFactor } from './warp.js';
 import { camera, update as cameraUpdate, reset as cameraReset, zoomAt } from './05-camera.js';
 import { sfx } from './audio.js';
 /* @region 40:state — game object — the TITLE/READY/PLAY/PAUSE/OVER machine */
@@ -20,6 +24,13 @@ const game = {
   /* transient screen/loop state — written from solver, step, and the
      frame loop; see the file header for why it rides the game object. */
   shake: 0, flash: 0, timeAcc: 0,
+  /* SYSTEM chart state (Phase 3): the warp dial + its suspension reason
+     (main's frame loop writes the allowed factor every frame), the
+     chart-edge readout for the HUD, and the identity of the loaded
+     system (name/id from the manifest; claims key on the id — C8). */
+  warpIdx: 0, warpOn: 1, warpReason: '',
+  offChart: false, chartHeading: 0,
+  sysName: '', sysId: '', sysNote: '',
 };
 
 
@@ -44,6 +55,17 @@ addEventListener('keydown', e => {
     if (world.ship) world.ship.invuln = game.sandbox ? 1e9 : 1.5;
     showBanner(game.sandbox ? 'LAB MODE \u2014 no respawn, no hull damage' : 'FIELD MODE');
     game.banner = 2.4;
+  }
+  /* WARP (SYSTEM only, DESIGN §3.3): [ and ] walk the substep ladder
+     1→4→16→64. The dial is intent; the frame loop's warpAllowed decides
+     what is actually safe this frame (contact pending or a body inside
+     3 radii suspends it), and the HUD prints both. In ARENA the keys
+     do nothing — the arcade field has one clock.                        */
+  if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && game.mode === 'SYSTEM') {
+    game.warpIdx = Math.max(0, Math.min(4, game.warpIdx + (e.code === 'BracketRight' ? 1 : -1)));
+    sfx.unlock();
+    showBanner(warpFactor(game) + '\u00d7 WARP');
+    game.banner = 1.2;
   }
   if (e.code === 'Escape') toTitle();
 }, { passive: false });
@@ -345,46 +367,170 @@ function spawnField(n) {
   }
 }
 
-/* SYSTEM world (Phase 1, DESIGN §3.1): an open chart centered on the
-   primary — no torus, no fields. The star is a real Body (mass, inertia,
-   momentum) and gravity (band 22) is on; every body here carries
-   openIntegrate, the per-body contract that wrapPoint must never fold
-   unbounded coordinates and that world.includeBody enforces in the
-   broadphase and the force pass. The scene is primary + hull on a circular
-   orbit (v_c from the same Plummer formula gravity.js ships — measured in
-   the physics suite); rocks wait for Phase 3's generator (see the scene
-   note below — ARENA-mass rocks would chase each other, not the primary).
-   The camera lands zoomed out so primary + hull fit one frame; free look
-   (0b) does the rest. Follow-cam policy is a Phase 2 call (STATUS open
-   thread).                                                              */
+/* SYSTEM world (Phase 3, DESIGN §3.1/§3.3/§4): an open chart centered on
+   the primary — no torus, no fields; every body carries openIntegrate
+   (the per-body contract world.includeBody enforces in the broadphase and
+   the force pass). The world is GENERATED: the run seed spends itself on
+   a FORMAT manifest (gen.js, band 32), the manifest passes the stability
+   gate (sysformat.js, band 34) — the seam the phase prompt worried about
+   dissolves because band 40 sits above both — and each body is
+   instantiated at an EXACT turning point of the same softened two-body
+   band 22 integrates (rails.placeTurn, per-PAIR R* = R* + r_body, the
+   gravity.js softLen contract). A gate rejection never kills the game:
+   boot falls back to the scripted Phase-1 scene and says so (the fuzz in
+   §16 is what makes that branch dead code in practice).
+
+   Two honest chart-prep steps, both standard celestial-mechanics and
+   both recorded in STATUS: (1) momentum clean — the generated bodies are
+   placed independently, so the chart starts with a small COM drift
+   (~1 m/s); subtracting it puts the sim in the barycentre frame, the
+   Galilean-natural chart frame, and stops bound planets from drifting
+   through the origin-centered lost ring (the chart is translation-
+   invariant; the cull is an origin choice); (2) the moon composes —
+   its elements are PLANET-CENTERED (regular satellite), so its absolute
+   state is the parent's state plus the relative turn state.           */
 function spawnSystem() {
+  /* Reseed the stream to the run seed BEFORE drawing the system: the
+     world build becomes independent of how much PRNG the view or the
+     particles consumed first (restarts included) — "same seed ⇒ same
+     world" literally, the §4.3 save-file property, and §13's replay
+     hash now covers a generated world. At first boot the stream is
+     already here, so the pinned ARENA hashes cannot move.            */
+  reseed(getSeed());
+  loadSystem(generateSystem(getSeed()));
+}
+
+/* Instantiate a manifest into a fresh chart (harness-exported so §16
+   builds AUTHORED manifests: DESIGN §3.3's 600-free-body perf claim is
+   then measured through the shipped door, not a test-only copy of the
+   build). It validates its own input — a rejected manifest keeps the
+   Phase-1 scripted scene and says why (boot never dies on data). The
+   disk expansion draws from the shared stream, so a given seed
+   reproduces the same chart bit-for-bit (C8).                          */
+function loadSystem(mf) {
+  const gate = validateSystem(mf);
+  world.lost.length = 0;
+  game.offChart = false; game.warpIdx = 0; game.warpOn = 1; game.warpReason = '';
+  game.sysName = gate.ok ? mf.name : '';
+  game.sysId = gate.ok ? mf.id : '';
+  game.sysNote = '';
+  loadChart(mf, gate);
+  cameraReset();                                       // identity, pan = centre…
+  camera.pan.x = 0; camera.pan.y = 0;                  // …barycentre at centre…
+  zoomAt(W.w * 0.5, W.h * 0.5, gate.ok ? CFG.GEN_BOOT_ZOOM : CFG.SYS_BOOT_ZOOM);
+}
+
+/* The build itself: primary + hull + (if the gate passed) the manifest's
+   bodies, each at an exact turning point of the shipped softened
+   two-body. Split from loadSystem only so the camera lines above stay
+   readable; nothing here touches the view.                              */
+function loadChart(mf, gate) {
+  world.rocks.length = 0;   /* loading a SYSTEM replaces the chart, always */
   world.star = new Star(0, 0);
   const R = world.star.r;
-  const mu = CFG.G_SYS * CFG.G_SCALE * world.star.m;   // G_eff · M*
-  /* v_circ in the Plummer field: v² = μ·r²/(r² + R*²)^{3/2} — the same
-     softened field gravity() integrates; gravity.js re-exports the
-     formula for the harness so boot and test cannot both be wrong.    */
-  /* Softening is per-PAIR (R* = r_A + r_B — gravity.js softLen), so the
-     hull's circular speed must use the star+hull length, not the star
-     alone: with R fixed at 500 m the boot orbit would land 1 % eccentric
-     (measured r ∈ [1200, 1225] before the correction).                  */
+  /* An authored primary may disagree with the dial: M* = μ* / G_eff, so
+     the manifest's mu SETS the primary (a generated one reproduces the
+     dial exactly — μ* = G_eff·CFG.STAR_M, §4.1 rule 1).               */
+  const mu = mf.primary.mu;
+  world.star.setMass(mu / (CFG.G_SYS * CFG.G_SCALE));
+  world.star.openIntegrate = true;
   const circ = (r, Rs) => { const s = r * r + Rs * Rs; return Math.sqrt(mu * r * r / (s * Math.sqrt(s))); };
   const open = b => { b.openIntegrate = true; return b; };
 
-  /* The scene: primary + hull on a circular orbit (v_c ≈ 65 m/s at 1.2 km,
-     a 116 s period — the §4.2 regime). Rocks wait for Phase 3's generator:
-     ARENA-mass rocks (2e9 kg) outweigh M* = 1e6 kg by 2000×, so scripted
-     "orbiting" rocks would chase EACH OTHER, not the primary — the disk
-     mass rule (DESIGN §4.1 #4: disk ≤ 3% of M*) is what makes them fit,
-     and that ships with the generator.                                  */
   const s = new Ship(CFG.SHIP_ORBIT_R, 0);
   s.a = -Math.PI / 2;                                  // prograde (CCW)
-  s.vy = circ(CFG.SHIP_ORBIT_R, R + s.r);
+  s.vy = circ(CFG.SHIP_ORBIT_R, R + s.r);              // per-pair softening
   world.ship = open(s);
 
-  cameraReset();                                       // identity, pan = centre…
-  camera.pan.x = 0; camera.pan.y = 0;                  // …barycentre at centre…
-  zoomAt(W.w * 0.5, W.h * 0.5, CFG.SYS_BOOT_ZOOM);     // …primary + hull in frame
+  if (gate.ok) {
+    /* Instantiate elements → states. Planets/trojans orbit the primary
+       (placeTurn at periapsis, pair R*); moons compose onto their
+       parent; the disk expands mass-conservingly (FORMAT §10 Q2: equal
+       shares of mTotal, radii from the drawn band, decoupled masses —
+       the §4.1 scale model, see gen.js header). sid rides every body:
+       claims (Phase 8) key on it and the harness asserts its shape.   */
+    const made = [];
+    const byIndex = [];
+    mf.bodies.forEach((b, i) => {
+      if (b.kind === 'disk') {
+        const each = b.mTotal / b.n;
+        const GA = Math.PI * (3 - Math.sqrt(5));       // golden angle: no clumps
+        for (let k = 0; k < b.n; k++) {
+          const a = b.a0 + (b.a1 - b.a0) * ((k + 0.5) / b.n);
+          const e = rnd(0, b.eMax);
+          const arg = k * GA + rnd(-0.05, 0.05);
+          made.push(instantiate(b.mat, a, e, each, rnd(b.rMin, b.rMax), arg,
+            b.sid + '-' + k, null, R, mu));
+        }
+        byIndex[i] = made[made.length - 1];            // nothing refs a disk
+        return;
+      }
+      const body = b.kind === 'moon'
+        ? instantiateMoon(b, byIndex[b.parent], R)
+        : instantiate(b.mat || 'rubble', b.a, b.e || 0, b.m, b.R, b.arg || 0, b.sid, null, R, mu);
+      byIndex[i] = body;
+      made.push(body);
+    });
+    world.rocks.push(...made);
+    /* Claims key on sid (C8): two live bodies answering to one id is
+       data corruption — the gate refuses rather than race, and §16
+       fuzzes the same audit. A generated duplicate should be
+       impossible; the sysNote makes it visible if it ever happens.   */
+    if (!checkSids(world.rocks).ok) game.sysNote = 'DUP SID — claims disabled';
+    momentumClean();
+  } else {
+    /* Dead branch in practice (§16 fuzzes 300 seeds through this exact
+       path and demands zero failures); kept because boot must never die
+       on data. The fallback is the Phase-1 scripted scene.            */
+    game.sysName = '';
+    game.sysNote = 'GEN REJECTED: ' + gate.errors[0];
+  }
+}
+
+/* One manifest body → one live Rock on the chart. The state comes from
+   rails.placeTurn — the exact (r_p, v_p) turning point of the Plummer
+   two-body with the SAME pair softening the pass will apply, so the
+   initial condition agrees with the shipped kernel instead of a
+   textbook ellipse the sim never integrates. Mass decouples from radius
+   (the scale model, gen.js header): setMass/setInertia override the
+   Rock constructor's density-derived numbers.                          */
+function instantiate(mat, a, e, m, r, arg, sid, parent, starR, mu) {
+  const rp = a * (1 - e);
+  const st = placeTurn(mu, rp, a * (1 + e), starR + r, arg);
+  return armRock(new Rock(st.x, st.y, 2), m, r, st.vx, st.vy, sid, mat);
+}
+function instantiateMoon(b, par, starR) {
+  /* Planet-centered regular satellite: the relative turn state uses the
+     PAIR μ (G_eff·m_parent — the same product the pass applies between
+     the two) and the pair softening length; the absolute state is the
+     parent's velocity plus the relative one.                          */
+  const muP = CFG.G_SYS * CFG.G_SCALE * par.m;
+  const rp = b.a * (1 - (b.e || 0));
+  const st = placeTurn(muP, rp, b.a * (1 + (b.e || 0)), par.r + b.R, b.arg || 0);
+  return armRock(new Rock(par.x + st.x, par.y + st.y, 2), b.m, b.R,
+    par.vx + st.vx, par.vy + st.vy, b.sid, b.mat);
+}
+function armRock(rk, m, radius, vx, vy, sid, mat) {
+  rk.r = radius;
+  rk.setMass(m);                                       // gravitational handle
+  rk.setInertia(0.4 * m * radius * radius);            // ~solid sphere
+  rk.vx = vx; rk.vy = vy;
+  rk.av = 0;                                           // spin starts at rest
+  rk.sid = sid;                                        // claims key (C8)
+  rk.mat = mat || 'rubble';                            // taxonomy id — fracture is Phase 5
+  return rk.openIntegrate ? rk : (rk.openIntegrate = true, rk);
+}
+
+/* Subtract the center-of-mass velocity from the chart (see spawnSystem
+   header). Momentum is a Galilean gauge choice; zeroing it puts the sim
+   in the barycentre frame so the origin-centered chart rings mean what
+   they say. The star recoils like everything else — it is a real Body. */
+function momentumClean() {
+  const list = [world.star, world.ship, ...world.rocks];
+  let m = 0, px = 0, py = 0;
+  for (const b of list) { m += b.m; px += b.m * b.vx; py += b.m * b.vy; }
+  const ux = px / m, uy = py / m;
+  for (const b of list) { b.vx -= ux; b.vy -= uy; }
 }
 
 function resetWorld() {
@@ -456,4 +602,4 @@ function nextField() {
 
 export { game, keys, KEYMAP, TOUCH, pressKey, releaseAllKeys, paintPads, showPanel, showBanner,
   pauseToggle, restartRun, toggleMute, initTouch, mountTouch, syncTouchUI, updateCameraInput,
-  spawnField, resetWorld, startRun, toTitle, killShip, fillStats, nextField };
+  spawnField, resetWorld, startRun, toTitle, killShip, fillStats, nextField, loadSystem };

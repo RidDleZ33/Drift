@@ -19,6 +19,14 @@ class Body {
     this.e = CFG.REST;
     this.cd = 0;
     this.kind = '';
+    /* Stable catalog id (GAMIFICATION C8): the Phase 3 generator stamps
+       generated bodies with a deterministic '<manifestId>-<kind>-<index>'
+       derived from seed + placement index — claims (Phase 8) key on it,
+       so it must be invariant across peers and replays. Runtime-spawned
+       bodies (fragments, bullets) carry null: they are not catalog
+       members and never will be. The internal `id` counter is load-
+       order-dependent and therefore useless as a claim key.            */
+    this.sid = null;
     this.static = false;
     this.dead = false;
     this.trail = [];
@@ -26,6 +34,10 @@ class Body {
   setMass(m) { this.m = m; this.invM = 1 / m; }
   setInertia(I) { this.I = I; this.invI = 1 / I; }
   speed() { return Math.sqrt(this.vx * this.vx + this.vy * this.vy); }
+  /* Outward on this ray: d(r²)/dt = 2(x·vx + y·vy) > 0. The lost-log
+     rule (DESIGN §3.4) culls only beyond GEN_LOST_R AND receding, so a
+     body on its way back in is never deleted mid-fall.                 */
+  outward() { return this.x * this.vx + this.y * this.vy > 0; }
   ke() { return 0.5 * this.m * (this.vx * this.vx + this.vy * this.vy) + 0.5 * this.I * this.av * this.av; }
   integrate(dt) {
     if (this.static || this.dead) return;

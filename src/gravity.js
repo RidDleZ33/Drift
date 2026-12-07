@@ -46,7 +46,14 @@ function applyGravity(list, dt, G, cutoff2, wrap) {
       const d2 = dx * dx + dy * dy;
       if (d2 > cutoff2) continue;
       const R = softLen(A, B);
-      const s = G * A.m * B.m * dt / Math.pow(d2 + R * R, 1.5);
+      /* x^1.5 as x·√x: same kernel to within an ulp, but the hardware
+         sqrt replaces a software pow at 180k pairs/step — measured
+         15.7 → ~10 ms/step at the 600-body chart (§16 perf). The SYSTEM
+         replay hash moves with the ulp (same build compares to itself);
+         ARENA never calls this pass (G = 0), so its pinned hashes are
+         untouched by construction.                                      */
+      const q = d2 + R * R;
+      const s = G * A.m * B.m * dt / (q * Math.sqrt(q));
       const jx = dx * s, jy = dy * s;
       A.vx += jx * A.invM; A.vy += jy * A.invM;
       B.vx -= jx * B.invM; B.vy -= jy * B.invM;

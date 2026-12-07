@@ -7,7 +7,12 @@
 /* star: the SYSTEM-mode primary (band 12b). ARENA leaves it null, so
    collect() and the gravity pass ignore it — the classic field is
    untouched by construction.                                            */
-const world = { rocks: [], bullets: [], ship: null, star: null };
+/* lost: the Lost Bodies log (DESIGN §3.4) — every cull records the
+   body's last measured state there (sid, t, x, y, vx, vy, m). It is
+   bookkeeping, not simulation: bands 10–60 never read it; warp.js (26)
+   appends, the HUD (71) may count, the harness may dump. Bound at
+   CFG.GEN_LOST_LOG, oldest-first shed. spawnSystem empties it.        */
+const world = { rocks: [], bullets: [], ship: null, star: null, lost: [] };
 
 /* The one predicate the broadphase and the gravity pass share for
    "everything that moves". A body is included iff it exists and is not

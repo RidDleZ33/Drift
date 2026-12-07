@@ -101,7 +101,12 @@ const CFG = {
   BULLET_E: 0,              // a penetrator embeds / passes through; it never ricochets
   BULLET_CD_R: 0.05,
   ROCK_CD: 0.15,
-  BODY_CAP: 130,
+  /* Raised 130 → 640 at Phase 3: DESIGN §3.2's measured budget is ~600
+     free bodies at 120 Hz, unachievable under a 130 cap. ARENA never
+     approaches either number (the replay hashes prove the arcade field
+     is byte-identical); the cap now guards the SYSTEM chart, whose
+     overflow the gravity-ON accrete path absorbs (§10.2 rule 6).      */
+  BODY_CAP: 640,
 
   /* ---- Gravity (band 22 force pass reads these; ARENA semantics unchanged).
      The classic constant is SI. ARENA default: G = 0 → gravity OFF, and it
@@ -120,7 +125,11 @@ const CFG = {
                            // 500 m softening/collision radius; Phase 3's
                            // format assigns real material structure.
   SHIP_ORBIT_R: 1200,      // m — SYSTEM boot: hull on a circular orbit at R
-  SYS_BOOT_ZOOM: 0.3,      // SYSTEM boot zoom: primary + hull in one frame
+  SYS_BOOT_ZOOM: 0.3,      // SYSTEM scripted-scene zoom (gate-failure fallback)
+  GEN_BOOT_ZOOM: 0.09,     // SYSTEM generated-chart zoom: 1280 px = 14.2 km,
+                           // so the outer planet + the belt's edges sit in
+                           // frame at boot; ZOOM_MIN 0.05 covers the chart
+                           // ring with pans (20 km radius on a 25.6 km view)
   G_CUT_F: 2,              // ARENA interaction cutoff = F × min(W,H)/2 (DESIGN §10.1), only when G > 0
 
   /* ---- Propulsion & Δv (DESIGN §5). SYSTEM-only enforcement — ARENA is
@@ -145,6 +154,78 @@ const CFG = {
   ZOOM_STEP: 1.15,        // per wheel notch
   EDGE_PX: 28,            // screen edge band that pans (CSS px)
   EDGE_SPEED: 1600,       // px/s at the very edge, screen-space
+
+  /* ---- Generated chart (Phase 3: DESIGN §3.3–3.4, §4.1; FORMAT §4).   The
+     generator draws two planets + moon + L4/L5 pair + disk from these
+     ranges; the validator enforces the same criteria at load, so gen and
+     gate read the same numbers.                                        */
+  GEN_DISK_FRAC: 0.03,    // disk total ≤ 3% of M* (DESIGN §4.1 #4)
+  GEN_MASS_MAX: 5e5,      // Σ non-primary mass ceiling (FORMAT §4 mass-budget
+                          // row): 5% of M* — disk ≤ 3% (§4.1 #4) plus
+                          // planets/moons/trojans under 2.5%. Scale decision
+                          // (deviation, STATUS): masses DECOUPLE from radii —
+                          // the §8 literal densities put 2e9 kg rocks around
+                          // the shipped dial primary and they would chase
+                          // EACH OTHER, not it (Phase-1 fact). Radii stay
+                          // geometric (the solver respects silhouettes); m
+                          // is the gravitational handle Cavendish measures.
+  GEN_MAX_BODIES: 640,    // manifest cap, expanded count (FORMAT §10 Q1: cap,
+                          // aligned with BODY_CAP so a legal manifest never
+                          // triggers the §10.2 accrete path at boot)
+  GEN_DISK_MAX: 240,      // per-disk n cap
+  GEN_MOON_HILL: 0.5,     // regular satellites live inside 0.5 r_H (§4.1 #3)
+  GEN_HILL_MIN: 3.46,     // Gladman's two-planet criterion (DESIGN §4.1 #2)
+  GEN_ROUTH: 0.03852,     // Routh's Trojan criterion (§4.1 #5)
+  GEN_CHART_R: 20000,     // m — charted ring: warning + heading home (§3.4)
+  GEN_LOST_R: 40000,      // m — lost log: beyond this AND outward = gone (§3.4)
+  GEN_LOST_LOG: 128,      // Lost Bodies log bound (first records kept)
+  GEN_RHO_STAR: 0,        // 0 = derive ρ* = M*/(4/3πR*³) (Roche sanity input)
+  PREDICT_MIN_M: 2000,    // kg — arc sources: planet-mass movers only (the
+                          // shipped disk tracers land at 64–525 kg and the
+                          // §4.1 planets at 2.5e3+; the gap is the filter)
+  PREDICT_SEC: 120,       // s — §6.1 short-horizon arc length (~one ship
+  PREDICT_DT: 0.1,        // s — prediction step (1200 field evals/frame)
+  WARP_KS: [1, 4, 16, 64],// DESIGN §3.3 substep ladder (bracket keys)
+  /* Generation ranges (deviation, STATUS): the hull's boot orbit
+     SHIP_ORBIT_R = 1200 m is the INNERMOST orbit — the innermost
+     generated planet's PERIAPSIS clears 2× the boot radius, and the
+     disk's perihelion line clears the inner planet by construction
+     (Kirkwood-style shearing streams survive; orbit-crossing chaos at
+     load time does not). Masses follow DESIGN §4.1's worked example
+     (planet ~ 0.3% M*, r_H ~ 10× own radius): a scale model. Worst-case
+     Gladman draw Δ = 3.47 ≥ 3.46 even with both dice maxed (measured in
+     the gen probe); gen re-draws until Δ ≥ 3.9 anyway, and sysformat
+     gates ≥ 3.46 for authored manifests too.                          */
+  /* Hull-wobble budget decides the inner planet's ceiling: at the worst
+     aligned phase its pull on the 1200 m boot orbit stays ≤ 0.5% of the
+     primary's (measured: r-band ≤ ±11 m headless across the seed space —
+     inside the browser §12's ±25 m). The disk's e-budget derives from the
+     planetary gap, so no perihelion enters the inner planet's aphelion and
+     no aphelion reaches the outer's periapsis: shearing streams stay,
+     orbit-crossing chaos at load time does not. Inc is data for the 2.5D
+     era; the chart is 2D (deviation, STATUS).                          */
+  GEN_P: {
+    a1min: 2600, a1max: 3600, m1min: 2.5e3, m1max: 5e3, e1max: 0.05,
+    a2min: 5600, a2max: 7400, m2min: 8e3, m2max: 2.4e4, e2max: 0.05,
+    moonAmin: 0.35, moonAmax: 0.45,   // moon a as fraction of parent r_H (§4.1 #3);
+                                      // 0.35·(1−e)·r_H ≥ 2.5(R₂+Rₘ) at the
+                                      // worst drawn radii — the moon stays
+                                      // outside its own pair softening
+    moonRH2Min: 470,                  // parent r_H needed to host a moon with
+                                      // clearance (0.35·(1−e)·r_H ≥ R₂+Rₘ+20
+                                      // and ≥ 2.5(R₂+Rₘ) pair-softening floor)
+    moonFmin: 1e-3, moonFmax: 4e-3,   // moon mass as fraction of parent
+    eMoonMax: 0.05,
+    trFmin: 2e-4, trFmax: 1.5e-3,     // each Trojan as fraction of M* (Routh-checked)
+    incMax: 0.1,                      // in-plane jitter cap (reserved: 2D chart)
+    dGap: 500, dEdge: 0.88, dPeri: 1.03, dApo: 0.97,  // disk fits the planetary gap
+    dMin: 80, dStep: 15,              // disk: min n, n ≈ span/step
+    dRmin: 10, dRmax: 22,             // disk radii (mass decoupled): the
+                                      // golden-angle phase spread keeps every
+                                      // pair ≥ 60 m apart at these n and
+                                      // radial bins (measured: zero contacts
+                                      // at t=0) — sum of radii stays < 60
+  },
 };
 
 /* @region 02:viewport — W + canvas/ctx binding, torus wrap geometry */

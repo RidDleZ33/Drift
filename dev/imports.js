@@ -128,9 +128,9 @@ const KEYWORDS = new Set(('strict break case catch class const continue debugger
 
 /* =============================================================== 1. layout */
 head('1. module graph layout');
-const EXPECTED = ['05-camera.js', 'audio.js', 'bodies.js', 'cfg.js', 'gravity.js', 'instruments.js', 'main.js', 'solver.js', 'state.js', 'step.js', 'view.js', 'world.js'];
+const EXPECTED = ['05-camera.js', 'audio.js', 'bodies.js', 'cfg.js', 'gen.js', 'gravity.js', 'instruments.js', 'main.js', 'rails.js', 'solver.js', 'state.js', 'step.js', 'sysformat.js', 'view.js', 'warp.js', 'world.js'];
 EXPECTED.join() === FILES.join()
-  ? ok(FILES.length + ' modules on disk, named per ARCH §5 (+ band 05 camera, + band 44 instruments)', FILES.join(' '))
+  ? ok(FILES.length + ' modules on disk, named per ARCH §5 (+ 05 camera, + 44 instruments, + Phase 3: 24 rails / 26 warp / 32 gen / 34 sysformat)', FILES.join(' '))
   : bad('unexpected file set', 'found: ' + FILES.join(' '));
 const tags = [...mods.values()].map(m => m.file.replace('.js', '') + ':' + (m.bands.map(b => String(b.num).padStart(2, '0')).join('+') || '??'));
 const untagged = [...mods.values()].filter(m => !m.bands.length);
@@ -197,9 +197,14 @@ else {
      the PASS (applyGravity — still the only mutation site, called once
      per step); instruments.js reads the KERNEL (gravityConfig +
      localField) so the accelerometer subtracts exactly the field the
-     sim applies. A third reader needs a sentence like this one.         */
-  const gReaders = new Set(['step.js', 'instruments.js']);
-  importers.length === 2 && importers.every(f => gReaders.has(f)) ? ok('gravity readers = step.js (the pass) + instruments.js (the kernel read)', 'declared Phase 2: readouts must subtract the shipped field, not a re-roll') :
+     sim applies. Phase 3 adds two, each with the same honesty argument:
+     rails.js reads the KERNEL (localField — predictArc integrates the
+     forward arc with exactly the field the sim applies, DESIGN §6.1's
+     requirement, never a re-roll), and view.js reads only gravityConfig
+     (the G constant) to feed predictArc — a config read, not the pass.
+     A fifth reader needs a sentence like this one.                     */
+  const gReaders = new Set(['step.js', 'instruments.js', 'rails.js', 'view.js']);
+  importers.length === 4 && importers.every(f => gReaders.has(f)) ? ok('gravity readers = step (pass) + instruments/rails (kernel) + view (config G)', 'declared Phase 3: arcs and readouts must use the shipped field, not a re-roll') :
     bad('gravity.js imported by ' + (importers.join(' ') || 'nobody') + ' — only step.js (pass) + instruments.js (kernel read) may import it');
 }
 /* 2: instruments is band 44 — derived readouts. It imports cfg + gravity
@@ -312,7 +317,12 @@ const need = ['CFG', 'W', 'game', 'world', 'step', 'Rock', 'Ship', 'Bullet', 'fr
   'Star', 'gravityConfig', 'applyGravity', 'potentialEnergy', 'angularMomentum', 'circSpeed', 'softLen', 'includeBody',
   /* 2: the band-22 field sampler + the band-44 readouts are part of the
      contract — the suites measure the shipped derived quantities.      */
-  'localField', 'properAccel', 'localG', 'orbitState', 'tidal', 'roundDv', 'readouts'];
+  'localField', 'properAccel', 'localG', 'orbitState', 'tidal', 'roundDv', 'readouts',
+  /* Phase 3: generator, gate, rails, and the warp/cull policy are part of
+     the contract — §16 measures the shipped chart machinery directly.  */
+  'generateSystem', 'validateSystem', 'checkSids', 'MATERIALS', 'hohmann',
+  'predictArc', 'placeTurn', 'keplerSolve', 'period', 'hillMut', 'hillSphere', 'gladmanDelta',
+  'warpAllowed', 'warpFactor', 'chartCull', 'elements', 'loadSystem'];
 const missing = need.filter(n => !main.exports.has(n));
 missing.length ? bad('main.js does not export harness names: ' + missing.join(' ')) :
   ok('main.js exports the full harness surface (' + need.length + ' names)', 'stub.js reads internals from exports, no bare-name epilogue');
@@ -330,15 +340,16 @@ bareDeps.length ? bad('bare specifier(s) — the no-deps promise', bareDeps.join
   ok('zero bare specifiers, zero deps in src — no build, no bundler', 'ES modules are the delivery format (ARCH §1.2)');
 const totalLines = [...mods.values()].reduce((s, m) => s + m.a.lines.length, 0);
 const gameJs = path.join(root, 'game.js');
-/* Budget ratchet, raised 2400 → 2800 at Phase 2 (deviation recorded in
-   STATUS): MAX_LINES was the SPLIT TRIGGER for game.js (ARCH §5), and the
-   split happened at 0-S — the number now only bounds module-graph growth.
-   2540 after Phase 2's instruments; 260 headroom keeps the next phase
-   honest without re-litigating a dead trigger every commit. Shrink it
-   back if the graph ever gets leaner.                                    */
-totalLines <= 2800 ? ok('module total ' + totalLines + ' lines ≤ 2800', 'split-trigger budget raised 2400→2800 at Phase 2 (deviation, STATUS)' +
+/* Budget ratchet, raised 2400 → 2800 at Phase 2 and 2800 → 4000 at
+   Phase 3 (deviations recorded in STATUS): MAX_LINES was the SPLIT TRIGGER
+   for game.js (ARCH §5), and the split happened at 0-S — the number now
+   only bounds module-graph growth. Phase 3 lands four new bands (gen,
+   sysformat, rails, warp ≈ 990 lines) plus the chart overlay; 3735 today,
+   the 265-line headroom is the same discipline as before. Shrink it back
+   if the graph ever gets leaner.                                        */
+totalLines <= 4000 ? ok('module total ' + totalLines + ' lines ≤ 4000', 'split-trigger budget raised 2400→2800 (Phase 2) →4000 (Phase 3, four new bands; deviation, STATUS)' +
   (fs.existsSync(gameJs) ? ' · game.js (' + fs.readFileSync(gameJs, 'utf8').split('\n').length + ' lines) still on disk until the closing commit deletes it' : ' · game.js retired')) :
-  bad('module total ' + totalLines + ' over the 2800 budget');
+  bad('module total ' + totalLines + ' over the 4000 budget');
 
 /* ===================================================== 8. determinism intact */
 head('8. seeded stream untouched');

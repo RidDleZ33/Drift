@@ -817,6 +817,8 @@ let URL = '';
       gravOn: d.gravity.config('SYSTEM').on, gravWrapSys: d.gravity.config('SYSTEM').wrap,
       gravOnArena: d.gravity.config('ARENA').on, gArena: d.CFG.G,
       scale: c.scale, pan: { x: c.pan.x, y: c.pan.y },
+      genZoom: d.CFG.GEN_BOOT_ZOOM,              // Phase 3: generated chart
+      sysZoom: d.CFG.SYS_BOOT_ZOOM,              // …fallback keeps the old dial
       r: Math.hypot(s.x, s.y), v: Math.hypot(s.vx, s.vy),
       vCirc: d.gravity.circSpeed(d.CFG.G_SYS * d.CFG.G_SCALE * d.star.m, Math.hypot(s.x, s.y), d.star.r + s.r),
     };
@@ -830,9 +832,13 @@ let URL = '';
   Math.abs(gBoot.mu - 6.5e6) / 6.5e6 < 0.01
     ? ok('browser μ* lands on DESIGN §4.2', `μ* = ${gBoot.mu.toExponential(3)} m³/s²`)
     : bad('μ* off spec', String(gBoot.mu));
-  Math.abs(gBoot.scale - 0.3) < 1e-9 && Math.abs(gBoot.pan.x) < 1e-9 && Math.abs(gBoot.pan.y) < 1e-9
-    ? ok('SYSTEM camera boots at the barycentre, zoomed out (harness-visible)', `scale=${gBoot.scale} pan=(0,0)`)
-    : bad('camera boot state wrong', JSON.stringify({ scale: gBoot.scale, pan: gBoot.pan }));
+  /* Phase 3: a GENERATED chart boots at GEN_BOOT_ZOOM (0.09 → 1280 px =
+     14.2 km, the whole disk visible); 0.3 is the gate-failure fallback's
+     dial. Assert the dial, not a magic number — the test must not move
+     when the designer moves the dial.                                    */
+  (gBoot.scale === gBoot.genZoom && Math.abs(gBoot.pan.x) < 1e-9 && Math.abs(gBoot.pan.y) < 1e-9)
+    ? ok('SYSTEM camera boots at the barycentre at GEN_BOOT_ZOOM (harness-visible)', `scale=${gBoot.scale} = CFG.GEN_BOOT_ZOOM · fallback dial ${gBoot.sysZoom} untouched · pan=(0,0)`)
+    : bad('camera boot state wrong', JSON.stringify({ scale: gBoot.scale, genZoom: gBoot.genZoom, pan: gBoot.pan }));
   Math.abs(gBoot.v / gBoot.vCirc - 1) < 0.02
     ? ok('the hull boots on a circular orbit (v_c from the shipped pass)', `|v| ${gBoot.v.toFixed(1)} vs v_c ${gBoot.vCirc.toFixed(1)} m/s @ r ${gBoot.r.toFixed(0)} m`)
     : bad('boot orbit not circular', JSON.stringify(gBoot));
@@ -1070,6 +1076,65 @@ let URL = '';
   const dvClean = dvProblems.filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p));
   dvClean.length === 0 ? ok('the \u0394v session throws no console errors', dvProblems.length ? `${dvProblems.length} autoplay-only notice(s) ignored` : 'clean console') : bad('\u0394v console problems', dvClean.slice(0, 4).join(' | '));
   await dvP.close();
+
+  await dvP.close();
+
+  /* ============================ 14. generated SYSTEM in Chrome (Phase 3)
+     Phase 3's browser half: the same seed in two FRESH pages must hash
+     byte-identical worlds (the generator runs in the browser exactly as
+     in Node — no Math.random anywhere on the build path), a different
+     seed must draw a different world (the §14 tripwire, browser side),
+     and the generated chart must render without console errors.        */
+  section('14. generated SYSTEM: same seed \u21d2 same world, in Chrome');
+  /* Pause the wall clock, then REBUILD the world in-page exactly the
+     way spawnSystem does (reseed → generate → load), and step an exact
+     count. Two pages that booted at different frame counts carry
+     different rAF history — regenerating from the pinned seed erases
+     it, and 3600 exact CFG.DT steps put both pages at t = 30 s of the
+     same world. Same principle as the Node REPLAY child: hash a state
+     reached by a deterministic recipe, never a wall-clock snapshot.    */
+  const hashWorld = () => `(() => {
+    const d = window.__drift;
+    d.game.state = 'PAUSE';                              // rAF stops stepping
+    const sd = d.seedPin !== null ? d.seedPin : d.seed;  // spawnSystem's recipe,
+    d.reseed(sd);                                        // rewound to the PIN:
+    d.chart.loadSystem(d.chart.generate(sd));            // byte-exact boot world
+    for (let i = 0; i < 3600; i++) d.step(d.CFG.DT);     // exactly 30 s of sim
+    let s = '';
+    const add = (tag, b) => { s += tag + ':' + [b.x, b.y, b.vx, b.vy, b.r, b.m, b.sid || ''].join(',') + ';'; };
+    add('star', d.star); add('ship', d.ship);
+    for (const r of d.world.rocks) add('r', r);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return { h: h.toString(16), n: d.world.rocks.length, sys: d.game.sysName, id: d.game.sysId, note: d.game.sysNote };
+  })()`;
+  const seedPage = async (seed) => {
+    const pg = await ctx.newPage();
+    const probs = [];
+    pg.on('pageerror', e => probs.push('PAGEERROR: ' + e.message));
+    pg.on('console', m => { if (m.type() === 'error') probs.push('CONSOLE ERROR: ' + m.text()); });
+    await pg.goto(URL + '#seed=' + seed + ',#mode=system', { waitUntil: 'load' });
+    await sleep(500);                                     // boot + first frames
+    const out = await pg.evaluate(hashWorld());   // string form: the arrow runs in the PAGE
+    await pg.screenshot({ path: path.join(SHOTS, 'c3-generated-' + seed + '.png') });
+    await pg.close();
+    return { out, probs };
+  };
+  const sA1 = await seedPage(20261203);
+  const sA2 = await seedPage(20261203);
+  const sB1 = await seedPage(987654321);
+  sA1.out.h === sA2.out.h && sA1.out.n > 100
+    ? ok('same seed, two fresh pages \u21d2 byte-identical generated worlds', `hash ${sA1.out.h} \u00b7 ${sA1.out.n} rocks \u00b7 ${JSON.stringify(sA1.out.sys)} id ${sA1.out.id}`)
+    : bad('generated world not seed-deterministic in Chrome', JSON.stringify([sA1.out, sA2.out]));
+  sA1.out.h !== sB1.out.h
+    ? ok('a different seed draws a different world in Chrome (the §14 tripwire, browser side)', `${sA1.out.h} ≠ ${sB1.out.h} · ${sA1.out.n} vs ${sB1.out.n} rocks`)
+    : bad('seed did not change the world', JSON.stringify([sA1.out, sB1.out]));
+  !sA1.out.note && sA1.out.id && sA1.out.sys
+    ? ok('the generated chart loaded through the gate (id + name live, no GEN REJECTED)', `${sA1.out.sys} · ${sA1.out.id}`)
+    : bad('gate left a trace on boot', JSON.stringify(sA1.out));
+  [...sA1.probs, ...sA2.probs, ...sB1.probs].filter(p => !/Autoplay|AudioContext|user gesture|not allowed/i.test(p)).length === 0
+    ? ok('three generated boots, zero console errors', 'renderer + generator clean')
+    : bad('generated boots logged errors', [...sA1.probs, ...sA2.probs, ...sB1.probs].slice(0, 3).join(' | '));
 
   console.log(`\n\x1b[1m${fail === 0 ? '\x1b[32m' : '\x1b[31m'}${pass} passed, ${fail} failed\x1b[0m  \x1b[90m(screenshots in previews/)\x1b[0m\n`);
   await browser.close();

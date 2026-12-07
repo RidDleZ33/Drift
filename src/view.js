@@ -11,7 +11,9 @@ import { PAL, particles, sparks, rings } from './bodies.js';
 import { world } from './world.js';
 import { game, TOUCH } from './state.js';
 import { camera, apply as cameraApply, screenToWorld } from './05-camera.js';
-import { readouts } from './instruments.js';
+import { readouts, elements } from './instruments.js';
+import { predictArc } from './rails.js';
+import { gravityConfig } from './gravity.js';
 /* @region 70:render — resize + drawRock/drawShip/drawBullet/render */
 /* ==========================================================================
    RENDER
@@ -288,6 +290,54 @@ function render(vp, now) {
   // bullets
   for (const b of world.bullets) drawBullet(vp, b);
 
+  /* SYSTEM chart overlay (Phase 3): the patched-conics view. The two
+     boundary rings (charted 20 km, lost 40 km — DESIGN §3.4, "rings,
+     not walls": they carry information and consequences, never a
+     normal force); the osculating ellipses of every planet-mass body —
+     DERIVED live from the state, never stored, which is what makes them
+     honest under warp and close encounters; and the hull's short-
+     horizon prediction arc (DESIGN §6.1: forward integration with the
+     SAME softened field, so the arc agrees with the sim by
+     construction). All of it reads; none of it writes (ARCH §4 #3).   */
+  if (!arena && world.star && game.state !== 'TITLE') {
+    const st = world.star;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(95,242,255,0.10)'; ctx.lineWidth = 1.5 / camera.scale;
+    ctx.setLineDash([14 / camera.scale, 10 / camera.scale]);
+    ctx.beginPath(); ctx.arc(st.x, st.y, CFG.GEN_CHART_R, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,95,162,0.08)';
+    ctx.beginPath(); ctx.arc(st.x, st.y, CFG.GEN_LOST_R, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    /* Ellipses: one per planet-mass body (elements() derives a, e, ω
+       from the live state — patched conics, the §3.2 rails tier made
+       visible as geometry).                                           */
+    const els = elements(world.star ? [world.star, ...world.rocks] : world.rocks,
+      game.mode, CFG.PREDICT_MIN_M);
+    for (const el of els) {
+      const k = el.body.kind === 'planet' ? 'rgba(95,242,255,0.20)'
+        : el.body.kind === 'trojan' ? 'rgba(157,255,176,0.16)'
+        : 'rgba(109,135,148,0.14)';
+      ctx.strokeStyle = k; ctx.lineWidth = 1.2 / camera.scale;
+      ctx.beginPath();
+      ctx.ellipse(el.center.x, el.center.y, el.a, el.bSem, el.argp, 0, TAU);
+      ctx.stroke();
+    }
+    /* Prediction arc: the hull's next two minutes under the shipped
+       field alone — the same kernel, so what you see is what Newton
+       does unless you burn or someone hits you.                      */
+    if (world.ship && !world.ship.dead && game.state === 'PLAY') {
+      const gcfg = gravityConfig(game.mode);
+      const src = [world.star];
+      for (const r of world.rocks) if (r.m >= CFG.PREDICT_MIN_M && !r.dead) src.push(r);
+      const pts = predictArc(world.ship, src, gcfg.G, CFG.PREDICT_SEC, CFG.PREDICT_DT);
+      ctx.strokeStyle = 'rgba(255,180,84,0.35)'; ctx.lineWidth = 1.4 / camera.scale;
+      ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // sparks & debris chunks
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
   for (const s of sparks) {
@@ -441,6 +491,32 @@ function drawHUD(vp, now) {
        local g says you would need to.                                     */
     if (ro.orb.bound && ro.dvLeft < ro.orb.vesc)
       text(ctx, '\u0394v < v_esc \u2014 ONE-WAY TRIP', cx2, cy2 + ro.lines.length * 15 + 6, 'rgba(255,95,162,0.85)', 10, 700, 'left', 2, 8);
+
+    /* Chart block (Phase 3): which system you are in (id = claim anchor,
+       C8), the warp dial's real state (requested vs allowed — the
+       suspension reason is the honest part), and the lost log counter
+       (DESIGN §3.4: escapees are a consequence, not a wall).          */
+    const cyy = cy2 + ro.lines.length * 15 + (ro.orb.bound && ro.dvLeft < ro.orb.vesc ? 24 : 12);
+    if (game.sysName) {
+      text(ctx, 'SYS ' + game.sysName + '  #' + game.sysId, cx2, cyy, 'rgba(95,242,255,0.55)', 10, 600, 'left', 2);
+      if (game.sysNote) text(ctx, game.sysNote, cx2, cyy + 14, PAL.am, 9.5, 600, 'left', 1);
+    }
+    const wy = game.sysName ? cyy + (game.sysNote ? 28 : 14) : cyy;
+    if (game.warpOn > 1 || game.warpReason) {
+      text(ctx, 'WARP ' + game.warpOn + '\u00d7' + (game.warpReason ? '  \u2014 ' + game.warpReason : ''),
+        cx2, wy, game.warpReason ? PAL.am : PAL.gr, 11, 700, 'left', 2, game.warpReason ? 0 : 8);
+    } else if (game.warpIdx > 0) {
+      text(ctx, 'WARP ' + game.warpOn + '\u00d7  \u2014 ' + (game.warpReason || 'SUSPENDED'), cx2, wy, PAL.am, 10, 600, 'left', 2);
+    }
+    if (world.lost.length) text(ctx, 'LOST ' + world.lost.length + ' \u2014 see log', cx2, wy + 15, 'rgba(109,135,148,0.9)', 10, 600, 'left', 2);
+  }
+
+  /* Off-chart warning (SYSTEM): inside the 20 km ring nothing happens
+     except information — this line, and the dashed ring you can see.  */
+  if (game.mode === 'SYSTEM' && game.offChart && world.ship && game.state === 'PLAY') {
+    text(ctx, '\u25c7 OFF CHART \u2014 ' + (Math.hypot(world.ship.x, world.ship.y) / 1000).toFixed(1) + ' km \u00b7 HOME ' +
+      (game.chartHeading * 180 / Math.PI).toFixed(0) + '\u00b0', W.w / 2, 86,
+      'rgba(255,180,84,0.9)', 14, 700, 'center', 3, 10);
   }
 
   // telemetry: the physics nerds' joy

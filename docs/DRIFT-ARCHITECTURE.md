@@ -143,6 +143,9 @@ band 46   social       claims/presence/chat client; network + UI writes only,
 
 `camera` is band 05 rather than 70 so render can read it without a backward
 edge — that is the one placement decision that matters for the split.
+Landed as of Phase 3: 05 camera · 22 gravity · 07-grade PRNG (in cfg) ·
+24 rails · 26 warp · 32 gen · 34 sysformat. Band 44 landed early as the
+readouts-only cluster (Phase 2); noise + logbook remain Phase 4.
 
 ## 4. Rules that keep the file splittable
 
@@ -233,20 +236,27 @@ camera work (0b) lands natively in `05:camera.js`.
 Any layout change must keep these three green. They are the reason "just split
 the file" is not a free move:
 
-1. `node dev/physics-test.js` — 56 assertions (52 laws + 4 determinism).
-   Depends on `dev/stub.js` installing globals and then `require()`-ing
-   `src/main.js`; internals arrive as module exports, not bare names. The
-   determinism replays run in child processes and pin replay hashes — they
-   are the split's regression net and they caught nothing, which is the
-   result. Phase 3 adds `dev/system-check.js`, which reuses this machinery
-   as the plugin contract ([`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md)
-   §7.1).
-2. `node dev/browser-test.js` — 73 assertions in Chromium over an ephemeral
-   static server (`http://127.0.0.1:PORT`, real origin → real modules).
+1. `node dev/physics-test.js` — 126 assertions (laws + determinism + the
+   §16 generated-SYSTEM battery). Depends on `dev/stub.js` installing
+   globals and then `require()`-ing `src/main.js`; internals arrive as
+   module exports, not bare names. The determinism replays run in child
+   processes and pin replay hashes — they are the split's regression net
+   and they caught nothing, which is the result. The plugin contract
+   ([`DRIFT-SYSTEM-FORMAT.md`](DRIFT-SYSTEM-FORMAT.md) §7.1) ships as
+   §16 INSIDE this suite, not as `dev/system-check.js` — measured
+   deviation (STATUS, Phase 3): the section already exercises every
+   shipped door (loadSystem/warpAllowed/chartCull/placeTurn/predictArc +
+   the authored==generated gate), so a standalone file would re-import
+   the same graph for zero new coverage. Split trigger: a second
+   consumer (e.g. a Pages-hosted manifest importer). The once-per-era
+   year-soak is `dev/stability.js`.
+2. `node dev/browser-test.js` — 110 assertions in Chromium over an
+   ephemeral static server (`http://127.0.0.1:PORT`, real origin → real
+   modules).
 3. `node dev/imports.js` — the module-graph contract (successor to
    `regions.js`): band DAG + declared up-band ratchet, no foreign top-level
    access, every import resolves, no free names at module scope, harness
-   surface present, zero bare specifiers, 18 assertions.
+   surface present, zero bare specifiers, 23 assertions.
 
 The `window.__drift` surface (band 91) is the only supported way for tests to
 reach internals. It is a public API of the project; extend it deliberately,

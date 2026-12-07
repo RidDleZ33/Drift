@@ -19,10 +19,14 @@ import { Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings
 import { world, broadphase, includeBody } from './world.js';
 import { gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen, localField } from './gravity.js';
 import { contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture } from './solver.js';
-import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput } from './state.js';
+import { game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute, resetWorld, startRun, toTitle, spawnField, loadSystem, syncTouchUI, updateCameraInput } from './state.js';
 import { camera, reset as cameraReset } from './05-camera.js';
 import { step } from './step.js';
-import { properAccel, localG, orbitState, tidal, roundDv, readouts } from './instruments.js';
+import { properAccel, localG, orbitState, tidal, roundDv, readouts, elements } from './instruments.js';
+import { warpAllowed, warpFactor, chartCull } from './warp.js';
+import { predictArc, placeTurn, keplerSolve, period, hillMut, hillSphere, gladmanDelta } from './rails.js';
+import { generateSystem } from './gen.js';
+import { validateSystem, checkSids, MATERIALS, hohmann } from './sysformat.js';
 import { resize as resizeVp, stars, render as viewRender, drawHUD as viewDrawHUD } from './view.js';
 import { sfx } from './audio.js';
 
@@ -56,9 +60,29 @@ function frame(now) {
     for (const r of world.rocks) r.integrate(dt);
     particles.length && particles.forEach(p => p.step(dt));
   } else if (game.state === 'PLAY') {
-    game.timeAcc += dt;
+    /* WARP (SYSTEM, DESIGN §3.3): the dial asks for K ∈ {1,4,16,64}
+       substeps per frame — time itself runs K× faster; the integrator is
+       fixed-step, so warp is free (the §3.3 argument), and warpAllowed
+       suspends it to 1 whenever a collision could hide in a skipped
+       interval. Multiplying the wall dt before it enters the accumulator
+       is the honest place: the accumulator still consumes exact CFG.DT
+       slices, so warp never changes step order or dt — only how much
+       wall time buys. The measured cost is the real leash: the shipped
+       chart runs ~7.6 ms/step at 600 bodies, so warp-64 there is half a
+       second of work per frame and the browser throttles itself; the
+       HUD prints the factor so the player reads the trade. ARENA:
+       warpAllowed returns 1 — the classic loop is byte-identical.      */
+    const allow = warpAllowed(game, world, contactCount());
+    game.warpOn = allow.k; game.warpReason = allow.reason;
+    game.timeAcc += dt * allow.k;
     let guard = 0;
-    while (game.timeAcc >= CFG.DT && guard++ < 400) { step(CFG.DT); game.timeAcc -= CFG.DT; }
+    while (game.timeAcc >= CFG.DT && guard++ < 400 * allow.k) { step(CFG.DT); game.timeAcc -= CFG.DT; }
+    /* Chart-edge seam (DESIGN §3.4): once per rendered frame — the rings
+       are 20/40 km and the fastest thing here covers < 500 m per frame,
+       so per-frame sampling cannot miss a cull by more than that. It
+       marks escapees dead (includeBody stops counting them — the §10.2
+       #10 seam) and refreshes the HUD's chart flags.                   */
+    chartCull(world, game);
   } else if (game.state === 'TITLE') {
     // attract mode: a slow, real simulation behind the title
     game.timeAcc += dt;
@@ -123,6 +147,11 @@ const __drift = {
   /* Phase 2: the instrument readouts are harness-visible so the suites
      measure the shipped derived quantities, not re-rolls of the math.   */
   instruments: { properAccel, localG, orbitState, tidal, roundDv, readouts },
+  /* Phase 3: generator, gate, rails, and the warp/cull policy are
+     harness-visible so §16 measures the shipped chart machinery.       */
+  chart: { generate: generateSystem, validate: validateSystem, checkSids, loadSystem: mf => loadSystem(mf),
+    materials: MATERIALS, hohmann, predictArc, placeTurn, keplerSolve,
+    period, hillMut, hillSphere, gladmanDelta, warpAllowed, warpFactor, chartCull },
   get star() { return world.star; },
   includeBody,
   get contactCount() { return contactCount(); },
@@ -139,10 +168,13 @@ export {
   Body, Rock, Ship, Star, Bullet, Particle, PAL, particles, sparks, rings,
   world, broadphase, includeBody,
   gravityConfig, applyGravity, potentialEnergy, angularMomentum, circSpeed, softLen, localField,
-  properAccel, localG, orbitState, tidal, roundDv, readouts,
+  properAccel, localG, orbitState, tidal, roundDv, readouts, elements,
+  generateSystem, validateSystem, checkSids, MATERIALS, hohmann,
+  predictArc, placeTurn, keplerSolve, period, hillMut, hillSphere, gladmanDelta,
+  warpAllowed, warpFactor, chartCull,
   contacts, contactCount, testPair, solveContact, projectPositions, noteImpact, onImpact, fracture,
   game, keys, TOUCH, pressKey, paintPads, showPanel, pauseToggle, restartRun, toggleMute,
-  resetWorld, startRun, toTitle, spawnField, syncTouchUI, updateCameraInput, camera,
+  resetWorld, startRun, toTitle, spawnField, loadSystem, syncTouchUI, updateCameraInput, camera,
   cameraReset,
   step, resize, stars, render, drawHUD, sfx,
   frame, __drift,

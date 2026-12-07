@@ -67,18 +67,24 @@ What you actually do (and what the instruments will soon show):
   playable zone, all checkable against published values. A shredded rock
   shears into a ring in ~10 s of differential orbit.
 
-The determinism machinery is shipped and hashed: the same seed replays
-byte-identically (verified since 0a). The generator that unfolds a seed into a
-whole chart lands with Phase 3 — from then on, sharing a seed means exploring
-the exact same system. Instruments will carry noise; the logbook will hold
+Both halves of determinism are shipped and hashed: the same seed replays
+byte-identically (verified since 0a), and since Phase 3 the same seed UNFOLDS
+into the same generated system — a stable-named chart (planets, a moon,
+Trojans, a disk in the gap) that passed a load-time stability gate (mutual-Hill
+spacing, Roche, Routh, a Δv-reachable boot orbit). Sharing a seed means
+exploring the exact same system; sharing was measured in Node and in Chrome.
+Instruments will carry noise; the logbook will hold
 *your* fitted numbers; grading is against ground truth the simulation knows but
 never shows you. The math is the spectacle.
 
 See [`docs/DRIFT-SYSTEM-DESIGN.md`](docs/DRIFT-SYSTEM-DESIGN.md),
 [`docs/DRIFT-SPACE-PHYSICS-PLAN.md`](docs/DRIFT-SPACE-PHYSICS-PLAN.md), and
 [`docs/STATUS.md`](docs/STATUS.md) for the full picture. Phase 1 (star + gravity)
-and Phase 2 (Δv wallet + instrument cluster) are shipped; Phase 3 (the seeded
-generator) is next. The SYSTEM HUD carries the cluster now: accelerometer,
+and Phase 2 (Δv wallet + instrument cluster) are shipped, and so is Phase 3:
+`#seed=NNNN,#mode=system` boots a GENERATED, gate-verified system — one
+simulated year of it holds its orbits to 0.34% (dev/stability.js). Phase 4
+(instrument noise + logbook + goals) is next. The SYSTEM HUD carries the
+cluster now: accelerometer,
 local g, orbital energy with BOUND/ESCAPING, v_esc, the Δv wallet with round
 count, and tidal stress — all derived from the shipped physics, measured in
 `dev/physics-test.js` §15 and `dev/browser-test.js` §13.
@@ -175,8 +181,8 @@ All three run headless and exit non-zero on failure.
 
 ```bash
 node dev/imports.js         # module graph: band DAG, TDZ rules, no free names
-node dev/physics-test.js    # 76 assertions, each one a physical law (+determinism)
-node dev/browser-test.js    # 96 assertions in real Chrome over http
+node dev/physics-test.js    # 126 assertions, each one a physical law (+determinism)
+node dev/browser-test.js    # 110 assertions in real Chrome over http
 ```
 
 `physics-test.js` loads `src/main.js` (the whole graph) against a stubbed canvas/DOM and asserts

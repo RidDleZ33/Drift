@@ -22,7 +22,8 @@ doesn't. So **the repo is the source of truth, always.** Memory systems
 1. `git log --oneline -5 && git status --short` — confirm you're where STATUS.md claims.
 2. Read `docs/STATUS.md`. If told "start the next phase," its NEXT-PROMPT is the job.
 3. Run `node dev/imports.js && node dev/physics-test.js` — expected greens
-   are in STATUS.md's last-green section (19/19, 56/56 since 0b).
+   are in STATUS.md's last-green section (rev 7: imports 23 · physics 126 ·
+   browser 110 — always read STATUS, never this line).
    Mismatch = stale assumption or broken tree. Stop and report; don't "fix" blindly.
 4. `node dev/browser-test.js` before declaring anything done.
 

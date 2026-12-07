@@ -8,7 +8,7 @@
    This module imports cfg + gravity ONLY, and is imported by view.js
    alone (main.js re-exports it for the harness — the entry module is
    exempt); dev/imports.js proves both claims every run. */
-import { CFG, fmt } from './cfg.js';
+import { TAU, CFG, fmt } from './cfg.js';
 import { gravityConfig, localField } from './gravity.js';
 /* @region 44:instruments — derived readouts — physics in, numbers out */
 /* ==========================================================================
@@ -91,6 +91,50 @@ function roundDv(ship) {
   return CFG.BULLET_SPEED * CFG.BULLET_M / (ship.m + CFG.BULLET_M);
 }
 
+/* Osculating elements of every planet-mass body against the primary
+   (Phase 3, DESIGN §3.2's rails tier made visible): from the live state,
+   ε → a, h → e. This is DERIVED, never stored — the sim integrates free
+   bodies and the elements are what the two-body formulas say the state
+   currently IS, which is exactly how patched conics works in mission
+   design. The pair-softening honesty (R* = R* + r_body, gravity.js
+   softLen) keeps the readout true where the Plummer core rules; deep in
+   the core e reads a touch noisy, and that is the honest answer. The
+   draw band strokes these as ellipses; the HUD prints the nearest few.  */
+function elements(bodies, mode, minMass) {
+  const g = gravityConfig(mode);
+  const star = bodies.find(b => b.kind === 'star');
+  if (!star) return [];
+  const mu = g.G * star.m;
+  const out = [];
+  for (const b of bodies) {
+    if (b === star || b.m < minMass || b.dead) continue;
+    const dx = b.x - star.x, dy = b.y - star.y;
+    const vx = b.vx - star.vx, vy = b.vy - star.vy;
+    const R = star.r + b.r;
+    const r2 = dx * dx + dy * dy + R * R;
+    const r = Math.sqrt(r2);
+    const eps = 0.5 * (vx * vx + vy * vy) - mu / r;
+    if (eps >= 0) continue;                        // unbound: no ellipse to draw
+    const a = -mu / (2 * eps);
+    const h = dx * vy - dy * vx;
+    const e2 = 1 + 2 * eps * h * h / (mu * mu);
+    if (!(e2 >= 0)) continue;                      // deep-core noise guard
+    const e = Math.sqrt(Math.min(0.999, e2));
+    const bSem = a * Math.sqrt(1 - e * e);
+    /* Ellipse orientation: e-vector direction = periapsis. Derived from
+       the state: ê = ((v×h)/μ − r̂), softened form.                     */
+    const v2 = vx * vx + vy * vy;
+    const ex = ((vy * h) / mu - dx / r) * 1, ey = (-(vx * h) / mu - dy / r);
+    const emag = Math.hypot(ex, ey) || 1e-9;
+    const argp = Math.atan2(ey / emag, ex / emag);
+    const rp = a * (1 - e);
+    out.push({ body: b, a, e, rp, period: TAU * Math.sqrt(a * a * a / mu), argp,
+      focus: { x: star.x, y: star.y }, bSem,
+      center: { x: star.x - Math.cos(argp) * a * e, y: star.y - Math.sin(argp) * a * e } });
+  }
+  return out;
+}
+
 /* The cluster in one call. Returns raw numbers AND the formatted HUD
    lines, so the draw band paints strings and measures nothing — ARCH §4
    rule 3 kept at module granularity. Phase 4's noise lands INSIDE these
@@ -113,4 +157,4 @@ function readouts(ship, bodies, mode) {
   return { acc, lg, orb, tid, round: rd, dvLeft: ship.dvLeft, lines };
 }
 
-export { properAccel, localG, orbitState, tidal, roundDv, readouts };
+export { properAccel, localG, orbitState, tidal, roundDv, readouts, elements };
